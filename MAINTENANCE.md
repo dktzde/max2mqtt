@@ -19,6 +19,7 @@ There is no `STATUS.md`: the maintainer keeps the device state and the next step
 - **Protocol references:** FHEM `10_MAX.pm` (device messages, `desiredTemperature … until`) and `14_CUL_MAX.pm` (CUL side) from [fhem/fhem-mirror](https://github.com/fhem/fhem-mirror) (`fhem/FHEM/`); Cube LAN protocol incl. byte layouts in [Bouni/max-cube-protocol](https://github.com/Bouni/max-cube-protocol). Check there before guessing a message layout.
 - Go is installed only for a session (`apk add go`), gone after an add-on restart of the Claude Code add-on.
 - **Releases:** a new version on `main` gets a GitHub pre-release automatically (`release.yml`). After the test on the device the maintainer makes it the full release by hand (`gh release edit v<version> --prerelease=false --latest`, title with a short summary); a full release may sum up several pre-releases.
+- **AppArmor** (`max2mqtt/apparmor.txt`, 1.9.3, 2026-12-07): the same rules as docker-default of Docker 29 (moby/profiles apparmor v0.2.2), with `complain` for a test phase. On the device: `cat /proc/1/attr/current` in the app shows `<hash>_max2mqtt (complain)`; rule violations appear in the host journal (`GET /host/logs/identifiers/audit`) as `apparmor="ALLOWED"`. CI (`build.yml`) loads the profile without `complain` and starts the bridge under it. Next steps: remove `complain` once the journal stays clean, later narrow the profile (serial port, network, `/data`).
 - **CodeRabbit** (AI review of PRs against our `main`): settings in `.coderabbit.yaml` (#11, 2026-10-31). Release PRs (`chore(release)`) and docs PRs are not reviewed automatically. Active once the maintainer installs the CodeRabbit GitHub app for this repository. Docstring coverage check off (`pre_merge_checks.docstrings.mode: "off"`, 2026-11-01): the upstream code has no docstring rule. Status comments ("review skipped"/"in progress") are off: `reviews.review_status: false` (2026-11-01). Automatic reviews are off too (`reviews.auto_review.enabled: false`, 2026-11-01): CodeRabbit does not auto-review repositories with fewer than 10 stars and still posted a "does not receive automatic reviews" comment on every PR despite `review_status: false`. Reviews start with the PR comment `@coderabbitai review`.
 
 ## Known issues and backlog
@@ -37,6 +38,7 @@ There is no `STATUS.md`: the maintainer keeps the device state and the next step
 ## Key files
 
 - `max2mqtt/config.yaml`, `max2mqtt/Dockerfile`: app version (both), options, build
+- `max2mqtt/apparmor.txt`: AppArmor profile of the app
 - `max2mqtt/CHANGELOG.md`: shown by Home Assistant in the update dialog
 - `max2mqtt/main.go`: CUL init (`initializeCUL`), message handling, decoding, climate discovery, presets
 - `max2mqtt/transmission_manager.go`: duty cycle credits, normal and bulk queue, verification

@@ -1,3 +1,11 @@
+## 1.9.3
+
+<sub>2026-12-07</sub>
+
+- Not tested on a device yet
+
+- **Own AppArmor profile, in complain mode:** the app brings its own AppArmor profile (`apparmor.txt`) instead of Docker's default profile. Its rules are the same as Docker's default profile (docker-default of Docker 29), so the app may do exactly what it could do before. For a test phase the profile runs in complain mode: what it would block is only logged in the host journal (`apparmor="ALLOWED"`). A narrower profile, limited to what the bridge needs, may follow later
+
 ## 1.9.2
 
 <sub>2026-11-18</sub>
