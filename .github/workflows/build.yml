@@ -3,7 +3,8 @@ name: Build
 # Checks every PR and every push to main the way the Supervisor builds the app:
 # go vet + tests, then the Dockerfile in max2mqtt/ for both app architectures
 # (amd64, aarch64 = linux/arm64), each on a GitHub runner of that architecture (no
-# emulation). Each image is loaded and checked. Nothing is pushed or released.
+# emulation). Each image is loaded, checked and started under the app's
+# AppArmor profile. Nothing is pushed or released.
 #
 # The maintainer has no aarch64 hardware: this build is the only aarch64 test.
 
@@ -59,11 +60,20 @@ jobs:
           [ "$want" = "$got" ]
           docker run --rm --platform ${{ matrix.platform }} --entrypoint sh max2mqtt-test:local -c \
             'test -x /app/max2mqtt && test -x /app/run.sh && ls /usr/share/zoneinfo/Europe/Berlin && cat /etc/alpine-release && uname -m'
+      - name: Load the AppArmor profile
+        run: |
+          # The app's profile (max2mqtt/apparmor.txt) must parse, and the bridge
+          # must run under it. It is loaded without its complain flag, so a rule
+          # that would block the bridge fails the start below.
+          sed 's/,complain)/)/' max2mqtt/apparmor.txt > apparmor-enforce.txt
+          sudo apparmor_parser -r -W apparmor-enforce.txt
+          sudo cat /sys/kernel/security/apparmor/profiles | grep '^max2mqtt (enforce)$'
       - name: Start and stop the bridge
         run: |
           # The binary runs on this architecture: it starts (no broker, no CUL here,
-          # both are retried in the background) and stops cleanly on SIGTERM
-          docker run -d --name smoke --platform ${{ matrix.platform }} -e MQTT_BROKER=tcp://127.0.0.1:1 max2mqtt-test:local
+          # both are retried in the background) under the AppArmor profile and
+          # stops cleanly on SIGTERM
+          docker run -d --name smoke --platform ${{ matrix.platform }} --security-opt apparmor=max2mqtt -e MQTT_BROKER=tcp://127.0.0.1:1 max2mqtt-test:local
           sleep 5
           docker stop -t 10 smoke
           docker logs smoke > smoke.log 2>&1
@@ -73,3 +83,6 @@ jobs:
           grep -q 'Starting MAX! to MQTT Bridge' smoke.log
           grep -q 'Shutting down' smoke.log
           [ "$status" = 0 ]
+          profile=$(docker inspect -f '{{ .AppArmorProfile }}' smoke)
+          echo "AppArmor profile $profile"
+          [ "$profile" = max2mqtt ]
