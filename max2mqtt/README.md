@@ -30,7 +30,7 @@ MAX! devices only accept commands from the gateway address they were paired with
 3. Set `gateway_id`, start the app.
 4. **Check:** window contacts stop repeating, a setpoint from Home Assistant shows `Short Ack applied pending setpoint` in the log.
 
-Week programs, eco/comfort temperatures and associations stay in the devices. To see them in Home Assistant, import them once: [Migrating from the MAX! Cube integration](DOCS.md#migrating-from-the-max-cube-integration).
+Week programs, eco/comfort temperatures and associations stay in the devices. To see them in Home Assistant, import them once: [Migrating from the MAX! Cube integration](https://github.com/dktzde/max2mqtt/blob/main/max2mqtt/DOCS.md#migrating-from-the-max-cube-integration).
 
 ## Installation
 
@@ -65,7 +65,7 @@ For a network CUL the log shows `Opened CUL TCP connection`; `baud_rate` is only
 | `serial_port` | `/dev/serial/by-id/usb-SHK_NANO_CUL_868-if00-port0` | USB path or `tcp://host:port` |
 | `baud_rate` | `38400` | USB only |
 | `mqtt_broker`, `mqtt_user`, `mqtt_pass` | `tcp://homeassistant.local:1883` | MQTT broker |
-| `gateway_id` | `123456` | see [Start here](#start-here-gateway_id) |
+| `gateway_id` | `123456` | see "Start here" above |
 | `log_level` | `info` | debug/info/warning/error |
 | `duty_cycle_min_credits` | `200` | no sending below these credits |
 | `command_timeout` | `1m` | max wait for credits (week profiles never discarded) |
@@ -80,4 +80,4 @@ For a network CUL the log shows `Opened CUL TCP connection`; `baud_rate` is only
 - **Link** (both directions!): publish `<partner>:<type>` to `max/<id>/associate`. Types: 1 radiator thermostat, 2 radiator thermostat plus, 3 wall thermostat, 4 window contact, 5 push button.
   Example radiator `0A1B2C` + wall thermostat `0D3E4F`: `max/0A1B2C/associate` → `0D3E4F:3` and `max/0D3E4F/associate` → `0A1B2C:1`.
 
-More details: **Documentation** tab. Version history: [CHANGELOG](CHANGELOG.md).
+More details: **Documentation** tab. Version history: [CHANGELOG](https://github.com/dktzde/max2mqtt/blob/main/max2mqtt/CHANGELOG.md).
