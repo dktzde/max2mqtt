@@ -2,15 +2,11 @@
 
 <sub>2026-12-07</sub>
 
-- Not tested on a device yet
-
 - **Own AppArmor profile, in complain mode:** the app brings its own AppArmor profile (`apparmor.txt`) instead of Docker's default profile. Its rules are the same as Docker's default profile (docker-default of Docker 29), so the app may do exactly what it could do before. For a test phase the profile runs in complain mode: what it would block is only logged in the host journal (`apparmor="ALLOWED"`). A narrower profile, limited to what the bridge needs, may follow later
 
 ## 1.9.2
 
 <sub>2026-11-18</sub>
-
-- Not tested on a device yet
 
 - **Display Mode only for wall thermostats:** the select "Display Mode" (Setpoint/Actual, command `0x82`) is offered only for wall thermostats. Radiator thermostats always show the setpoint; the command does nothing there (Cube protocol, S-Message command 82: "Command only works on wall thermostats"). Earlier versions offered it for every device; the bridge now removes it from radiator thermostats (clears the retained discovery once per start) and ignores `display_mode/set` for them. A device whose type is not known yet keeps its entity until the type is known. Found on 2026-11-18 by the maintainer: the original MAX! software has this setting only for wall thermostats
 
@@ -18,15 +14,11 @@
 
 <sub>2026-11-18</sub>
 
-- Not tested on a device yet
-
 - **Notifications name the device:** the notifications about a device (command not acknowledged or not sent, week profile not acknowledged, week profile waiting) show the name Home Assistant gives it, with the radio address in brackets, e.g. "MAX! device Living room (0A1B2C)", and the name at the end of the title. The bridge reads the names through the Home Assistant template API: the entity with the attribute `device_rf_address` (thermostats), otherwise the device name set by the user, otherwise the shortest entity name of the device. It keeps them for 10 minutes; without a name the notification shows the address as before. Asked for on 2026-11-18: the address alone did not say which thermostat was meant
 
 ## 1.9.0
 
 <sub>2026-11-18</sub>
-
-- Not tested on a device yet
 
 - **Notification of an unacknowledged command removed after a restart too:** the first acknowledged command of each device after the start of the add-on removes `max2mqtt_command_unacked_<id>`. Before, the bridge forgot on a restart that it had shown the notification, and it stayed until dismissed by hand. Found on 2026-11-18 after the update to 1.8.0
 - **Forget a device:** new button "Forget Device" (`max/<id>/forget/set`): the bridge removes the device from its memory and from `devices.json` and clears its retained MQTT topics, including all Home Assistant discovery topics, so it does not come back after a restart. Nothing is sent to the device (Factory Reset does that). Asked for on 2026-11-18 to remove the phantom devices that garbled CUL lines had created
@@ -41,7 +33,6 @@
 - **Garbled CUL lines are dropped:** a line whose length byte is above 0x19 (no MAX! telegram is longer than a week profile part with 7 points) or does not fit the bytes that follow (one RSSI byte allowed) is logged as "Garbled CUL line dropped" and ignored. After 5 such lines within 2 minutes the bridge reconnects to the CUL and shows the notification `max2mqtt_cul_garbled` ("unplug the CUL for a few seconds if it comes back"), removed after 10 minutes without one. Found on 2026-11-17 on a MAX! Cube with a-culfw: when several thermostats answered at the same time (Acks, time requests at :07, telegrams to link partners), it delivered several telegrams glued into one line with the length byte 0x1A-0x1D, 36 lines that day, from 17:07 to 17:15 nearly every line; the bridge could not match the Acks and created devices from fragments of real addresses
 - **New devices only from trusted telegrams:** a device the bridge does not know yet is created only from a telegram addressed to the gateway (devices paired with the bridge or with the Cube whose address is `gateway_id`) or after it was paired with the bridge. Telegrams of unknown devices to other devices or to the broadcast address are ignored (logged once per device). Found on 2026-11-17: garbled CUL lines created seven climate entities from fragments of real addresses. New option `accept_unknown_devices` (default `false`): `true` creates every device heard, as before (e.g. thermostats linked only to each other)
 - **No WakeUp before SetTemperature:** setpoint, mode, presets (including boost) and vacation go out without a WakeUp telegram first, like FHEM. The CUL sends every telegram with a 1 s wakeup preamble, which reaches a sleeping thermostat by itself; tested on 2026-11-17 on two radiator thermostats quiet for 5.5 and 43 minutes, both acknowledged within about 1 s. Each WakeUp cost as much airtime as the command (about 100 credits); a boost renewed every four minutes used up most of the duty cycle. Config, link, group and display commands still send a WakeUp first
-- Not tested on a device yet
 
 ## 1.7.2
 
@@ -49,7 +40,7 @@
 
 - **Dependencies updated, no change in behaviour:** go.bug.st/serial 1.6.4 → 1.8.0 (since 1.7.0 it uses `golang.org/x/sys/unix` instead of `creack/goselect`), golang.org/x/net 0.62.0, x/sys 0.50.0, x/sync 0.25.0; Go 1.26 builder (`golang:1.26-alpine`, `go 1.26.0` in `go.mod`), runtime image Alpine 3.24. paho.mqtt.golang 1.5.1 was already the latest
 - Dependabot checks the Go modules and Docker images every six months (`.github/dependabot.yml`)
-- Not tested on a device yet; a USB CUL (serial port) is affected by the serial update, a CUL over TCP is not
+- Tested with a CUL over TCP; a USB CUL (serial port) is affected by the serial update and was not tested
 
 ## 1.7.1
 
@@ -67,7 +58,6 @@
 - **New climate attribute `config_status`:** per kind of config (`temperatures`, `valve`, `group`, `display`) `pending`, `acknowledged` or `not_acknowledged`, the changed field and the time, so an automation can wait until the device really took a change (config values are shown at once, before the Ack)
 - **Config changes tracked per kind:** `config/set` with temperatures and valve values used to lose track of the temperature change (no confirmation, no rollback), and a rollback of the valve change restored nothing; a rollback now restores only the kind of config it belongs to
 - **Note:** commands to several thermostats in a row now take a little longer, because each one waits up to 5 s for its Ack (usually about 2 s) before the next goes out
-- Not tested on a device yet
 
 ## 1.6.3
 
@@ -86,14 +76,12 @@
 <sub>2026-11-02</sub>
 
 - **Week profile day group Monday to Sunday:** the same control points on all seven days go out as one message (day number 9) instead of two. Found the same way as 1.6.0: a radiator thermostat sent its program as one day-9 message to its linked thermostats after Mo-So was edited on the device
-- Not tested on a device yet: sending a group from the bridge to a paired thermostat
 
 ## 1.6.0
 
 <sub>2026-11-02</sub>
 
 - **Week profile day groups:** Monday to Friday with the same control points go out as one week profile message (day number 8), Saturday and Sunday as one (day number 7), so a whole week takes 2 messages instead of 7 and costs much less duty cycle. Radiator thermostats use these numbers themselves when their program is edited on the device and they pass it on to linked thermostats (found by listening with a CUL on 2026-11-02). A device that does not acknowledge a group message gets single days again
-- Not tested on a device yet: sending a group from the bridge to a paired thermostat
 
 ## 1.5.2
 
