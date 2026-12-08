@@ -26,4 +26,5 @@ These rules apply to every session, also to Claude Code on the web.
 - **Language:** everything in the repository is English (code, comments, docs, commits, PR and issue texts). Commit messages in the imperative, e.g. `feat(scope): …`, `fix: …`, `docs: …`, `chore: …`, `ci: …`; in PRs to the upstream follow its style.
 - **No secrets or private data** (tokens, passwords, IP addresses, radio addresses, serial numbers, entity IDs) in the repository; use placeholders.
 - **README:** a credit line for Claude Code only after asking the maintainer.
+- **Texts from the upstream:** README, DOCS and the add-on/app Info tab (`<addon>/README.md`) speak for the maintainer and match the current state. Whenever docs are touched, look for first-person statements, motivation, history or examples of earlier authors that do not fit the maintainer (e.g. the original author's reasons) and rewrite or remove them; name earlier authors only in the thanks/history part. Keep it short.
 - **No `STATUS.md`:** the maintainer does not want a status or handover file in this repository. Do not create one.
