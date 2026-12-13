@@ -1,3 +1,9 @@
+## 1.9.4
+
+<sub>2026-12-13</sub>
+
+- **AppArmor profile enforced:** the app's own AppArmor profile from 1.9.3 now blocks what it does not allow, instead of only logging it (complain mode ended). The rules stay the same as Docker's default profile (docker-default of Docker 29), so the app may do exactly what it could do before. Blocked actions appear in the host journal as `apparmor="DENIED"`
+
 ## 1.9.3
 
 <sub>2026-12-07</sub>

@@ -62,11 +62,10 @@ jobs:
             'test -x /app/max2mqtt && test -x /app/run.sh && ls /usr/share/zoneinfo/Europe/Berlin && cat /etc/alpine-release && uname -m'
       - name: Load the AppArmor profile
         run: |
-          # The app's profile (max2mqtt/apparmor.txt) must parse, and the bridge
-          # must run under it. It is loaded without its complain flag, so a rule
-          # that would block the bridge fails the start below.
-          sed 's/,complain)/)/' max2mqtt/apparmor.txt > apparmor-enforce.txt
-          sudo apparmor_parser -r -W apparmor-enforce.txt
+          # The app's profile (max2mqtt/apparmor.txt) must parse, be enforced
+          # (no complain flag), and the bridge must run under it, so a rule that
+          # would block the bridge fails the start below.
+          sudo apparmor_parser -r -W max2mqtt/apparmor.txt
           sudo cat /sys/kernel/security/apparmor/profiles | grep '^max2mqtt (enforce)$'
       - name: Start and stop the bridge
         run: |
