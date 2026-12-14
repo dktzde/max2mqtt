@@ -52,11 +52,12 @@ For a network CUL the log shows `Opened CUL TCP connection`; `baud_rate` is only
 - **Config entities** for temperatures, valve, display, group, week profile (per day or Mon–Fri/Sat–Sun at once), forget device, factory reset.
 - **Vacation mode:** hold a temperature until a date/time (`max/<id>/vacation/set`, see Documentation).
 - **Sensors:** valve position, battery, RF error, window contacts, duty cycle and TX credits.
+- **Eco push button:** each press is an event (`comfort`/`eco`) for automations; battery and RF error. The bridge does not switch thermostats because of a press.
 - **Duty cycle (1 %)** respected via the CUL credits; week profiles never block direct commands.
 - **Availability:** entities show unavailable when the bridge loses MQTT or the CUL; a silent CUL is reconnected.
 - Week profile as a curve in the dashboard: [max-week-profile-card](https://github.com/dktzde/max-week-profile-card) (pre-release).
 
-**Not covered:** RSSI, eco push buttons as entities, Cube polling, fakeWT/fakeSC.
+**Not covered:** RSSI, Cube polling, fakeWT/fakeSC.
 
 ## Options
 

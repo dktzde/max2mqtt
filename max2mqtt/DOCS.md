@@ -2,7 +2,7 @@
 
 ## Migrating from the MAX! Cube integration
 
-The bridge offers what Home Assistant's MAX! Cube integration offered: climate entity with HVAC modes `auto`/`heat`/`off`, presets `comfort`/`eco`/`Window Open`/`On`/`boost`/`none` with the same behavior, the same climate attributes (`valve_position`, `programme`, `comfort_temp`, `eco_temp`, `boost_duration`, …), battery and RF error ("link error") binary sensors, a valve position sensor, shutter contacts and a duty cycle sensor.
+The bridge offers what Home Assistant's MAX! Cube integration offered: climate entity with HVAC modes `auto`/`heat`/`off`, presets `comfort`/`eco`/`Window Open`/`On`/`boost`/`none` with the same behavior, the same climate attributes (`valve_position`, `programme`, `comfort_temp`, `eco_temp`, `boost_duration`, …), battery and RF error ("link error") binary sensors, a valve position sensor, shutter contacts, eco push buttons and a duty cycle sensor.
 
 1. **Write down the Cube's values** before you remove the integration: the attributes of each climate entity (Developer tools → States) contain `comfort_temp`, `eco_temp`, `window_open_temp`, `window_open_duration`, `temp_offset`, `boost_value`, `boost_duration`, `decalc_day`, `decalc_time`, `max_valve`, `valve_offset` and `programme`.
 2. Set `gateway_id` to the Cube's RF address, switch the Cube off, start the bridge (see the README).
@@ -217,6 +217,14 @@ This bridge implements the following filter of message types.
     -   **Why**: Published as `{"window": "open|closed", "battery": "ok|low", "rf_error": false}` retained on `max/<id>/state`; discovery creates the binary sensors *Window*, *Battery* and *RF Error* (no climate/config entities).
     -   **Repeats**: The contact sends the same message (same counter) to the gateway and to every linked thermostat; repeats within 10 s are processed once.
     -   **Pairing**: As for thermostats (`max/bridge/pair`). Link the contact with the thermostat(s) in both directions (see README, partner type 4), so the thermostat applies its window-open temperature.
+
+-   **Push Button State (`0x50`)**:
+    -   **Description**: Sent by the MAX! eco push button on every press, no cyclic status. Two payload bytes: byte 0 bit 6 RF error, bit 7 battery low; byte 1 = `1` comfort (sun) button, `0` eco (moon) button (FHEM `10_MAX.pm`).
+    -   **Event**: Each press is published as `{"event_type": "comfort"}` or `{"event_type": "eco"}` on `max/<id>/event` (not retained) for the event entity *Button*. Use it as trigger in automations (trigger `state` on the event entity, condition on the attribute `event_type`).
+    -   **State**: `{"button": "comfort|eco", "battery": "ok|low", "rf_error": false}` retained on `max/<id>/state`; discovery creates the binary sensors *Battery* and *RF Error* (no climate/config entities).
+    -   **Nothing switched**: The bridge sends nothing to thermostats because of a press. Thermostats react only if the button is linked with them (partner type 5).
+    -   **Repeats**: A repeat with the same counter within 10 s is processed once.
+    -   **Pairing**: As for thermostats (`max/bridge/pair`), then press both buttons of the push button for more than 3 seconds. Before it is paired, the button sends to the broadcast address and is ignored as unknown device.
 
 ### Ignored Message Types
 

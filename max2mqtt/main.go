@@ -257,6 +257,7 @@ func setupMQTT() {
 		c.Subscribe("max/+/programme/import", 0, handleMQTTProgrammeImport)
 		publishBridgeDiscovery()
 		publishBridgeStatus()
+		resendContactDiscovery()
 	})
 
 	mqttClient = mqtt.NewClient(opts)
@@ -496,6 +497,13 @@ func handleSerialMessage(raw string) {
 		return
 	}
 
+	// PushButtonState (0x50): eco push button, event entity only, no climate entity
+	if pkt.Type == 0x50 {
+		touchLastSeen(pkt.SrcAddr)
+		handlePushButton(pkt)
+		return
+	}
+
 	// Message Type Reference (from FHEM 10_MAX.pm):
 	// 0x00 = PairPing
 	// 0x02 = Ack (contains state data)
@@ -504,6 +512,7 @@ func handleSerialMessage(raw string) {
 	// 0x70 = WallThermostatState (WallMountedThermostat)
 	// 0x42 = WallThermostatControl
 	// 0x30 = ShutterContactState
+	// 0x50 = PushButtonState
 	// 0x40 = SetTemperature
 
 	// Filter: Process Wall Thermostats (0x70), Radiator Thermostats (0x60), and Control/Acks.

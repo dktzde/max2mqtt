@@ -50,6 +50,7 @@ Who made what, newest first. Full list with dates: [CHANGELOG](max2mqtt/CHANGELO
 
 **This fork, [dktzde/max2mqtt](https://github.com/dktzde/max2mqtt)** (since 2026-10-24):
 
+- **v1.10.0** (2026-12-14) — Eco push button as event entity (comfort/eco), battery and RF error
 - **v1.9.2** (2026-11-18) — Display Mode only for wall thermostats
 - **v1.9.1** (2026-11-18) — Notifications name the device (Home Assistant name and radio address)
 - **v1.9.0** (2026-11-18) — "Forget Device" button; unacked notification also removed after a restart
