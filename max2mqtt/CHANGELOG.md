@@ -3,6 +3,7 @@
 <sub>2026-12-14</sub>
 
 - **Eco push button as entity:** the MAX! eco push button (PushButtonState `0x50`) is no longer ignored. Each press appears as event entity *Button* with the event types `comfort` and `eco` (`max/<id>/event`, not retained), for automations; battery and RF error appear as binary sensors, plus "Forget Device". The bridge sends nothing to thermostats because of a press. Pair it like a thermostat (`max/bridge/pair`, then both buttons for more than 3 seconds)
+- **Discovery after an MQTT reconnect:** shutter contacts and push buttons publish their Home Assistant discovery again with their next message after the bridge reconnected to MQTT. A discovery sent while the connection was down was lost before, and the entities stayed missing until the next start
 
 ## 1.9.4
 
