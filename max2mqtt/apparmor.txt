@@ -12,8 +12,7 @@
 #
 # Enforced since 1.9.4: rule violations are blocked and logged in the host
 # journal as apparmor="DENIED". Version 1.9.3 ran the same rules in complain
-# mode on a real device without a single violation. A narrower profile (only
-# what the bridge needs: serial port, network, /data) may follow later.
+# mode on a real device without a single violation.
 profile max2mqtt flags=(attach_disconnected,mediate_deleted) {
   #include <abstractions/base>
 
