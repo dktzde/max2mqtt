@@ -1,3 +1,9 @@
+## 1.10.0
+
+<sub>2026-12-14</sub>
+
+- **Eco push button as entity:** the MAX! eco push button (PushButtonState `0x50`) is no longer ignored. Each press appears as event entity *Button* with the event types `comfort` and `eco` (`max/<id>/event`, not retained), for automations; battery and RF error appear as binary sensors, plus "Forget Device". The bridge sends nothing to thermostats because of a press. Pair it like a thermostat (`max/bridge/pair`, then both buttons for more than 3 seconds)
+
 ## 1.9.4
 
 <sub>2026-12-13</sub>
