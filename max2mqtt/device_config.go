@@ -26,6 +26,7 @@ type DeviceConfig struct {
 	IsWall             bool    `json:"is_wall"`
 	IsRadiator         bool    `json:"is_radiator"`
 	IsShutter          bool    `json:"is_shutter"`
+	IsPushButton       bool    `json:"is_push_button"`
 	PresetMode         string  `json:"preset_mode"` // none | eco | comfort | boost
 	// TempsKnown: the ConfigTemperatures values above are the device's real values
 	// (imported, or written by the bridge). MAX! devices cannot be asked for them.
@@ -117,6 +118,8 @@ func markDeviceType(deviceAddr string, pktType int) {
 		cfg.IsRadiator = true
 	case 0x30:
 		cfg.IsShutter = true
+	case 0x50:
+		cfg.IsPushButton = true
 	}
 }
 
@@ -251,6 +254,8 @@ func discoveryDeviceInfo(srcAddr string) map[string]string {
 		model = "MAX! Radiator Thermostat"
 	} else if cfg.IsShutter {
 		model = "MAX! Shutter Contact"
+	} else if cfg.IsPushButton {
+		model = "MAX! Eco Switch"
 	}
 	configMutex.RUnlock()
 	return map[string]string{

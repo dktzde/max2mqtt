@@ -51,6 +51,12 @@ func isKnownDevice(deviceID string) bool {
 	if ok {
 		return true
 	}
+	pushButtonMu.Lock()
+	ok = pushButtonDiscovered[deviceID]
+	pushButtonMu.Unlock()
+	if ok {
+		return true
+	}
 	pairedMu.Lock()
 	defer pairedMu.Unlock()
 	return pairedDevices[deviceID]
