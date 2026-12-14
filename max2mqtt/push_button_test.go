@@ -199,3 +199,30 @@ func TestShortPushButtonPacketDoesNotHideValidOne(t *testing.T) {
 		t.Fatalf("valid packet after a short one was dropped, event = %q", fc.get("max/"+ackTestDevice+"/event"))
 	}
 }
+
+// After an MQTT reconnect the next press publishes the discovery again; the button stays known
+func TestPushButtonDiscoveryResentAfterReconnect(t *testing.T) {
+	fc := setupPushButtonTest(t)
+	shutterMu.Lock()
+	oldShutter := shutterDiscovered
+	shutterMu.Unlock()
+	t.Cleanup(func() { shutterMu.Lock(); shutterDiscovered = oldShutter; shutterMu.Unlock() })
+	topic := "homeassistant/event/max_" + ackTestDevice + "_button/config"
+
+	handleSerialMessage(pushButtonState("01", ackTestDevice, ackTestGateway, "10", "00"))
+	if fc.count[topic] != 1 {
+		t.Fatalf("discovery published %d times", fc.count[topic])
+	}
+	handleSerialMessage(pushButtonState("02", ackTestDevice, ackTestGateway, "10", "00"))
+	if fc.count[topic] != 1 {
+		t.Fatal("discovery published again without reconnect")
+	}
+	resendContactDiscovery()
+	if !isKnownDevice(ackTestDevice) {
+		t.Fatal("button unknown after reconnect")
+	}
+	handleSerialMessage(pushButtonState("03", ackTestDevice, "000000", "10", "00"))
+	if fc.count[topic] != 2 {
+		t.Fatalf("discovery not published again after reconnect (%d)", fc.count[topic])
+	}
+}

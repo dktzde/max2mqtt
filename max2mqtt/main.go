@@ -257,6 +257,7 @@ func setupMQTT() {
 		c.Subscribe("max/+/programme/import", 0, handleMQTTProgrammeImport)
 		publishBridgeDiscovery()
 		publishBridgeStatus()
+		resendContactDiscovery()
 	})
 
 	mqttClient = mqtt.NewClient(opts)

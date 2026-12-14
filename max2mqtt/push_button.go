@@ -142,3 +142,15 @@ func sendPushButtonDiscovery(srcAddr string) {
 	publishButtonDiscovery(srcAddr, "forget", "Forget Device", "mdi:delete-forever",
 		fmt.Sprintf("max/%s/forget/set", srcAddr))
 }
+
+// resendContactDiscovery lets the next message of each shutter contact and push button publish its
+// discovery again. Called on every MQTT (re)connect: a QoS 0 discovery sent while the client was
+// reconnecting is dropped without an error. The devices stay known through their device config.
+func resendContactDiscovery() {
+	shutterMu.Lock()
+	shutterDiscovered = map[string]bool{}
+	shutterMu.Unlock()
+	pushButtonMu.Lock()
+	pushButtonDiscovered = map[string]bool{}
+	pushButtonMu.Unlock()
+}
