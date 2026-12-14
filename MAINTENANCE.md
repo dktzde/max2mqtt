@@ -31,7 +31,7 @@ There is no `STATUS.md`: the maintainer keeps the device state and the next step
 - A radiator thermostat only reports when something changes, so the valve position arrives irregularly and `0 %` may stay for hours.
 - Week profile and config values cannot be read from the devices; they are known only after an import or after the bridge sent them.
 - TimeInformation requests (`0x03`) are answered for every device heard, also foreign ones (FHEM answers only `isToMe`). Not fixed on purpose (maintainer's decision 2026-10-28).
-- Not covered (see README): eco push buttons as entities, RSSI, Cube polling, fakeWT/fakeSC, Cube "free memory slots".
+- Not covered (see README): RSSI, Cube polling, fakeWT/fakeSC, Cube "free memory slots".
 - Branches based on `upstream/main` conflict with each other in `CHANGELOG.md` (all add `## Unreleased`) and partly in `main.go`; the release merges resolve that.
 - Dad-Ju has issues turned off: suggestions only as pull requests.
 - `aarch64` is only test-built: CI builds and starts the image on a native arm64 runner (PR #54), the maintainer has no aarch64 hardware.
@@ -47,7 +47,7 @@ There is no `STATUS.md`: the maintainer keeps the device state and the next step
 - `max2mqtt/availability.go`, `duty_cycle.go`, `attributes.go`, `persist.go`: bridge status, credit sensors, Cube style attributes, `/data/devices.json`
 - `max2mqtt/device_config.go`, `config_input.go`: config entities, known flags, `config/import` and `config/set`
 - `max2mqtt/week_profile.go`: week profile (per-day text entities, Cube `programme` format)
-- `max2mqtt/shutter_contact.go`, `vacation.go`: shutter contacts, vacation mode
+- `max2mqtt/shutter_contact.go`, `push_button.go`, `vacation.go`: shutter contacts, eco push buttons, vacation mode
 - `max2mqtt/*_test.go`: unit tests (`go test ./...` in `max2mqtt/`)
 - `README.md`, `max2mqtt/README.md`, `max2mqtt/DOCS.md`: repository page, app overview, Documentation tab
 - `.github/workflows/build.yml`: go vet and tests, image build, start and stop for amd64 and arm64
