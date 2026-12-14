@@ -189,3 +189,13 @@ func TestForgetPushButton(t *testing.T) {
 		t.Fatal("push button still known after forget")
 	}
 }
+
+// A too short packet must not hide a valid one with the same counter
+func TestShortPushButtonPacketDoesNotHideValidOne(t *testing.T) {
+	fc := setupPushButtonTest(t)
+	handleSerialMessage("Z0B010250" + ackTestDevice + ackTestGateway + "00" + "00")
+	handleSerialMessage(pushButtonState("01", ackTestDevice, ackTestGateway, "10", "01"))
+	if fc.get("max/"+ackTestDevice+"/event") != `{"event_type":"comfort"}` {
+		t.Fatalf("valid packet after a short one was dropped, event = %q", fc.get("max/"+ackTestDevice+"/event"))
+	}
+}

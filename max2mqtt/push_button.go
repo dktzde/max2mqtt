@@ -68,13 +68,14 @@ func isPushButtonRepeat(src string, cnt int, now time.Time) bool {
 // handlePushButton publishes a button press as event and the device state (battery, RF error).
 // The bridge never sends anything to thermostats because of a press.
 func handlePushButton(pkt *MaxPacket) {
-	if isPushButtonRepeat(pkt.SrcAddr, pkt.MsgCount, time.Now()) {
-		slog.Debug("Ignored repeated PushButtonState", "src", pkt.SrcAddr, "dst", pkt.DstAddr, "cnt", pkt.MsgCount)
-		return
-	}
+	// decode first: a short packet must not record its counter and hide a valid one
 	data := decodePushButton(pkt.Payload)
 	if data == nil {
 		slog.Debug("PushButtonState too short", "src", pkt.SrcAddr, "payload_len", len(pkt.Payload))
+		return
+	}
+	if isPushButtonRepeat(pkt.SrcAddr, pkt.MsgCount, time.Now()) {
+		slog.Debug("Ignored repeated PushButtonState", "src", pkt.SrcAddr, "dst", pkt.DstAddr, "cnt", pkt.MsgCount)
 		return
 	}
 	markDeviceType(pkt.SrcAddr, pkt.Type)
