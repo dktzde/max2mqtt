@@ -78,6 +78,10 @@ For a network CUL the log shows `Opened CUL TCP connection`; `baud_rate` is only
 ## Pairing and linking
 
 - **Pair:** put the device in pairing mode (hold boost), then press the **Pairing** button of the bridge device (or publish `on` to `max/bridge/pair`). Open for 60 s.
+- **If pairing fails** (the display shows `F4`): open the 60 s window again and retry. As a last resort, factory-reset the thermostat first (this deletes its settings and week profile); mine needed it.
+- **After pairing, send a week profile once.** MAX! devices cannot be asked for their week profile, so a thermostat has no `programme` attribute until the bridge has sent or imported one, and cards that edit it have nothing to show. This replaces the week profile in the thermostat. Example, 17 °C all week (normally one radio message):
+  topic `max/<id>/programme/set`, payload `{"monday":[{"temp":17,"until":"24:00"}],"tuesday":[{"temp":17,"until":"24:00"}],"wednesday":[{"temp":17,"until":"24:00"}],"thursday":[{"temp":17,"until":"24:00"}],"friday":[{"temp":17,"until":"24:00"}],"saturday":[{"temp":17,"until":"24:00"}],"sunday":[{"temp":17,"until":"24:00"}]}`
+  The attribute `programme_status` shows whether the thermostat acknowledged it. Then edit it as you like. The profile only runs in mode `auto`, so select `auto` afterwards.
 - **Link** (both directions!): publish `<partner>:<type>` to `max/<id>/associate`. Types: 1 radiator thermostat, 2 radiator thermostat plus, 3 wall thermostat, 4 window contact, 5 push button.
   Example radiator `0A1B2C` + wall thermostat `0D3E4F`: `max/0A1B2C/associate` → `0D3E4F:3` and `max/0D3E4F/associate` → `0A1B2C:1`.
 
