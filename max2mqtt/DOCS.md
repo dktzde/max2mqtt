@@ -346,6 +346,7 @@ data:
 
 Each day has up to 13 control points "temperature until time"; the last one ends at 24:00.
 MAX! devices cannot be asked for their week profile, so the bridge shows the last one it sent or imported (unknown until then).
+A newly paired thermostat therefore has no `programme` attribute: send a complete week once with `programme/set` (example in the [README](https://github.com/dktzde/max2mqtt/blob/main/max2mqtt/README.md#pairing-and-linking)). Do not use `programme/import` for this unless the thermostat really has that profile: imported days count as known and are not sent when unchanged.
 
 | Topic | Payload | Effect |
 |---|---|---|
