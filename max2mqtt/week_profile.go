@@ -55,6 +55,9 @@ const maxControlPoints = 13
 var (
 	programmeMu sync.Mutex
 	programmes  = map[string]Programme{}
+	// programmeUnsure holds the days loaded from the file whose transfer was not acknowledged before
+	// the restart: the device may still have the old points. Guarded by programmeMu.
+	programmeUnsure = map[string]map[string]bool{}
 )
 
 // dayIndex accepts "Mon", "mon", "monday", "Monday" and returns the MAX! day number
@@ -249,7 +252,8 @@ func sendProfileTelegrams(deviceID string, index int, name string, days []int, s
 
 // Acknowledgement state of the days sent last, published in the attribute programme_status
 // ({"monday": {"state": "acknowledged", "at": "2026-11-05T09:41:43+01:00"}, ...}), so Home
-// Assistant can show whether the device took a new week profile. Not persisted.
+// Assistant can show whether the device took a new week profile. Not persisted (a restart keeps only
+// which days were not acknowledged, see programmeUnsure).
 const (
 	statusPending         = "pending"
 	statusAcknowledged    = "acknowledged"
@@ -405,7 +409,7 @@ func setProgramme(deviceID string, days map[int][]ProgrammeSlot, send bool) {
 			continue
 		}
 		if send {
-			if old, known := prog[weekDays[day]]; known && slotsEqual(old, slots) {
+			if old, known := prog[weekDays[day]]; known && slotsEqual(old, slots) && !programmeUnsure[deviceID][weekDays[day]] {
 				slog.Info("Week profile unchanged, not sent", "device", deviceID, "day", weekDays[day])
 			} else {
 				toSend = append(toSend, day)
@@ -413,6 +417,7 @@ func setProgramme(deviceID string, days map[int][]ProgrammeSlot, send bool) {
 		}
 		changed = changed || !slotsEqual(prog[weekDays[day]], slots)
 		prog[weekDays[day]] = slots
+		delete(programmeUnsure[deviceID], weekDays[day])
 	}
 	programmeMu.Unlock()
 	if changed {

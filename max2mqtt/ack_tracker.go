@@ -49,10 +49,8 @@ type PendingSetpoint struct {
 	Mode        string
 	HVACMode    string
 	Until       string // vacation end "YYYY-MM-DD HH:MM", empty for other modes
-	// BeforeMode and BeforeTemp (0 = week program), only for a boost: what a command sent before it
-	// and not acknowledged yet had set. The state cache does not hold that yet.
-	BeforeMode string
-	BeforeTemp float64
+	// Before, only for a boost: what applied when the (first) boost was sent
+	Before beforeBoost
 	// Counters holds the message counters of the SetTemperature telegrams sent for this setpoint
 	// (first try and retries). Only an Ack carrying one of them applies the setpoint.
 	Counters map[int]bool
@@ -173,17 +171,41 @@ func (a *AckTracker) TrackSetpoint(deviceID string, temp float64, mode, hvacMode
 	slog.Debug("Tracking pending SetTemperature", "device", deviceID, "temp", temp, "mode", mode, "hvac", hvacMode)
 }
 
-// beforePendingBoost returns what an unacknowledged command before the pending boost had set
-func (a *AckTracker) beforePendingBoost(deviceID string) (string, float64) {
+// beforePendingBoost returns what applied when the pending boost was sent; without a pending boost
+// the boost starts now
+func (a *AckTracker) beforePendingBoost(deviceID string) beforeBoost {
+	if a != nil {
+		a.mutex.Lock()
+		defer a.mutex.Unlock()
+		if p, ok := a.pendingSetTemp[deviceID]; ok && p.Mode == "boost" {
+			return p.Before
+		}
+	}
+	return beforeBoost{At: timeNow()}
+}
+
+// forgetOverride is called when the week profile changes: its switch points no longer tell how long
+// a setpoint from before the boost applies. This includes the states a pending command goes back to
+// without an Ack.
+func (a *AckTracker) forgetOverride(deviceID string) {
 	if a == nil {
-		return "", 0
+		return
 	}
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
-	if p, ok := a.pendingSetTemp[deviceID]; ok {
-		return p.BeforeMode, p.BeforeTemp
+	p, ok := a.pendingSetTemp[deviceID]
+	if !ok {
+		return
 	}
-	return "", 0
+	p.Before.Until, p.Before.At = 0, time.Time{}
+	if p.Previous != nil {
+		p.Previous.OverrideUntil = 0
+	}
+	for _, e := range p.Earlier {
+		if e.After != nil {
+			e.After.OverrideUntil = 0
+		}
+	}
 }
 
 // trackPending stores a pending setpoint. Called before the command changes the state cache
@@ -203,11 +225,13 @@ func (a *AckTracker) trackPending(deviceID string, p *PendingSetpoint) {
 		p.Previous = old.Previous
 		p.Earlier = append(append([]earlierSetpoint(nil), old.Earlier...), earlierSetpoint{Counters: old.Counters, After: now})
 	}
-	if old, ok := a.pendingSetTemp[deviceID]; ok && p.Mode == "boost" {
-		if old.Mode == "boost" {
-			p.BeforeMode, p.BeforeTemp = old.BeforeMode, old.BeforeTemp
-		} else {
-			p.BeforeMode, p.BeforeTemp = old.Mode, old.Temperature
+	if p.Mode == "boost" {
+		p.Before = beforeBoost{At: timeNow()}
+		if old, ok := a.pendingSetTemp[deviceID]; ok && old.Mode == "boost" {
+			p.Before = old.Before
+		} else if ok {
+			p.Before.Mode, p.Before.Temp = old.Mode, old.Temperature
+			p.Before.Until = overrideUntil(deviceID, old.Mode, old.Temperature, p.Before.At)
 		}
 	}
 	a.pendingSetTemp[deviceID] = p
@@ -351,8 +375,8 @@ func (a *AckTracker) ApplySetpointAck(deviceID string, cnt int) bool {
 	if temp > 0 && mode != "boost" {
 		existing.Temperature = temp
 	}
-	if mode == "boost" && exists {
-		rememberBeforeBoost(deviceID, existing, pending.BeforeMode, pending.BeforeTemp)
+	if mode == "boost" {
+		rememberBeforeBoost(deviceID, existing, pending.Before)
 	}
 	if mode != "" {
 		existing.Mode = mode

@@ -27,6 +27,8 @@ type persistedDevice struct {
 	Config        *DeviceConfig  `json:"config,omitempty"`
 	Valve         *ValveConfig   `json:"valve,omitempty"`
 	Programme     Programme      `json:"programme,omitempty"`
+	// ProgrammeUnsure: days of Programme the device has not acknowledged (see programmeUnsure)
+	ProgrammeUnsure map[string]bool `json:"programme_unsure,omitempty"`
 }
 
 var lastSaved []byte
@@ -69,11 +71,14 @@ func snapshotDeviceData() map[string]*persistedDevice {
 	valveMutex.RUnlock()
 	programmeMu.Lock()
 	for id, prog := range programmes {
-		p := Programme{}
+		p, unsure, status := Programme{}, map[string]bool{}, programmeStatusOf(id)
 		for d, s := range prog {
 			p[d] = append([]ProgrammeSlot(nil), s...)
+			if st, sent := status[d]; programmeUnsure[id][d] || sent && st.State != statusAcknowledged {
+				unsure[d] = true
+			}
 		}
-		get(id).Programme = p
+		get(id).Programme, get(id).ProgrammeUnsure = p, unsure
 	}
 	programmeMu.Unlock()
 	return out
@@ -148,6 +153,9 @@ func loadDeviceData() {
 		if len(d.Programme) > 0 {
 			programmeMu.Lock()
 			programmes[id] = d.Programme
+			if d.ProgrammeUnsure != nil {
+				programmeUnsure[id] = d.ProgrammeUnsure
+			}
 			programmeMu.Unlock()
 		}
 	}

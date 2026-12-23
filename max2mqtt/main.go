@@ -585,6 +585,7 @@ func updateDeviceState(srcAddr string, newData *MaxDeviceData) {
 	if newData.Mode != "" {
 		ackTracker.StatusReceived(srcAddr)
 	}
+	before := ackTracker.beforePendingBoost(srcAddr)
 	stateMutex.Lock()
 	existing, exists := stateCache[srcAddr]
 	if !exists {
@@ -606,8 +607,8 @@ func updateDeviceState(srcAddr string, newData *MaxDeviceData) {
 		existing.ValvePosition = newData.ValvePosition
 	}
 
-	if newData.Mode == "boost" && exists {
-		rememberBeforeBoost(srcAddr, existing, "", 0) // a device first heard in a boost: not known
+	if newData.Mode == "boost" && (exists || before.Mode != "") { // a device first heard in a boost: not known
+		rememberBeforeBoost(srcAddr, existing, before)
 	}
 	if newData.Mode != "" {
 		existing.Mode = newData.Mode
@@ -1645,12 +1646,12 @@ func handleMQTTPresetCommand(client mqtt.Client, msg mqtt.Message) {
 	}
 	sendCommand(deviceID, 0x40, []byte{payloadByte}, fmt.Sprintf("Set Preset %s", preset))
 
-	beforeMode, beforeTemp := ackTracker.beforePendingBoost(deviceID)
+	before := ackTracker.beforePendingBoost(deviceID)
 	stateMutex.Lock()
 	if existing, ok := stateCache[deviceID]; ok {
 		existing.PresetMode = preset
 		if modeBits == 0x03 {
-			rememberBeforeBoost(deviceID, existing, beforeMode, beforeTemp)
+			rememberBeforeBoost(deviceID, existing, before)
 		}
 		if targetTemp > 0 && modeBits != 0x03 {
 			existing.Temperature = targetTemp

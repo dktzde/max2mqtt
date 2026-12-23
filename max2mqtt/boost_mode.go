@@ -15,21 +15,36 @@ import (
 // timeNow is replaced in tests
 var timeNow = time.Now
 
+// beforeBoost is what applied before a boost
+type beforeBoost struct {
+	// Mode, Temp (0 = week program) and Until (see overrideEnd) come from a command that was sent
+	// before the boost and not acknowledged yet; the state cache does not hold that. Mode "" without one.
+	Mode  string
+	Temp  float64
+	Until int64
+	// At is when the boost was sent; zero when the week profile changed since then
+	At time.Time
+}
+
 // rememberBeforeBoost stores what applies after the boost that starts now; a renewed boost keeps
-// the values from before the first one. beforeMode and beforeTemp come from a command that was sent
-// before the boost and not acknowledged yet (see trackPending), "" without one. The caller holds
-// stateMutex.
-func rememberBeforeBoost(deviceID string, d *MaxDeviceData, beforeMode string, beforeTemp float64) {
-	if beforeMode == "" {
+// the values from before the first one. The caller holds stateMutex.
+func rememberBeforeBoost(deviceID string, d *MaxDeviceData, b beforeBoost) {
+	if b.Mode == "" {
 		if d.Mode == "boost" {
 			return
 		}
-		beforeMode, beforeTemp = d.Mode, d.Temperature
+		b.Mode, b.Temp = d.Mode, d.Temperature
+		b.Until = overrideUntil(deviceID, b.Mode, b.Temp, b.At)
 	}
-	d.ModeBeforeBoost, d.SetpointBeforeBoost, d.OverrideUntil = beforeMode, beforeTemp, 0
-	if beforeMode == "auto" && beforeTemp > 0 {
-		d.OverrideUntil = overrideEnd(deviceID, beforeTemp, timeNow())
+	d.ModeBeforeBoost, d.SetpointBeforeBoost, d.OverrideUntil = b.Mode, b.Temp, b.Until
+}
+
+// overrideUntil is overrideEnd for a mode and setpoint; 0 also when the time is not known
+func overrideUntil(deviceID, mode string, temp float64, at time.Time) int64 {
+	if mode != "auto" || temp <= 0 || at.IsZero() {
+		return 0
 	}
+	return overrideEnd(deviceID, temp, at)
 }
 
 // setpointModeBits returns the mode a new setpoint is sent with: auto and manual stay, a boost
@@ -53,8 +68,8 @@ func setpointModeBits(deviceID string) byte {
 	stateMutex.RUnlock()
 	if pending != nil {
 		if pending.Mode == "boost" {
-			if pending.BeforeMode != "" {
-				before = pending.BeforeMode
+			if pending.Before.Mode != "" {
+				before = pending.Before.Mode
 			} else if mode != "boost" {
 				before = mode
 			}
@@ -83,6 +98,9 @@ func overrideEnd(deviceID string, temp float64, now time.Time) int64 {
 	}
 	programmeMu.Lock()
 	defer programmeMu.Unlock()
+	if programmeUnsure[deviceID][day] {
+		return 0
+	}
 	hm := now.Format("15:04")
 	for _, s := range programmes[deviceID][day] {
 		if s.Until <= hm {
@@ -109,9 +127,9 @@ func overrideBeforeBoost(deviceID string) float64 {
 	return d.SetpointBeforeBoost
 }
 
-// forgetOverride is called when the week profile changes: its switch points no longer tell how long
-// a setpoint from before the boost applies
+// forgetOverride is called when the week profile changes (see AckTracker.forgetOverride)
 func forgetOverride(deviceID string) {
+	ackTracker.forgetOverride(deviceID)
 	stateMutex.Lock()
 	if d, ok := stateCache[deviceID]; ok {
 		d.OverrideUntil = 0

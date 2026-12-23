@@ -64,6 +64,7 @@ func resetTestState() *fakeMQTT {
 	valveMutex.Unlock()
 	programmeMu.Lock()
 	programmes = map[string]Programme{}
+	programmeUnsure = map[string]map[string]bool{}
 	programmeMu.Unlock()
 	commandStatusMu.Lock()
 	commandStatus = map[string]CommandStatus{}

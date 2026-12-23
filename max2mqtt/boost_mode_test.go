@@ -307,3 +307,101 @@ func TestOverrideEnd(t *testing.T) {
 		t.Fatalf("profile not acknowledged yet: %d", got)
 	}
 }
+
+// A command that is not acknowledged must not bring back a setpoint the changed week profile ended
+func TestRollbackKeepsOverrideForgotten(t *testing.T) {
+	boostSetup(t, 0, 9)
+	initAckTracker()
+	setClock(t, "16:00")
+	updateDeviceState(boostDev, boostStatus(3, 9))
+	cfg := getDeviceConfig(boostDev)
+	cfg.TempsKnown, cfg.ComfortTemp = true, 21
+	send("preset/set", "comfort")
+	ackTracker.BindCounter(boostDev, 0x40, 7)
+	setProgramme(boostDev, map[int][]ProgrammeSlot{4: {{20, "07:00"}, {14, "18:00"}, {19.5, "24:00"}}}, false)
+	if !ackTracker.SetpointUnacked(boostDev, 7) {
+		t.Fatal("not rolled back")
+	}
+	drainTX()
+	send("preset/set", "none")
+	expectTX(t, "week profile changed", "00")
+}
+
+// "heat" and boost for a device not heard yet, then the short Ack of the boost: manual stays
+func TestBoostAckForUnknownDevice(t *testing.T) {
+	resetTestState()
+	initAckTracker()
+	send("mode/set", "heat")
+	send("mode/set", "boost")
+	ackTracker.BindCounter(boostDev, 0x40, 7)
+	if !ackTracker.ApplySetpointAck(boostDev, 7) {
+		t.Fatal("Ack not applied")
+	}
+	drainTX()
+	send("set", "15.5")
+	expectTX(t, "manual", "5f")
+}
+
+// The Ack of the boost arrives after a switch point: the setpoint from before the boost has ended
+func TestBoostAckAfterSwitchPoint(t *testing.T) {
+	for _, topic := range []string{"mode/set", "preset/set"} {
+		for _, pending := range []bool{true, false} {
+			for _, status := range []bool{true, false} {
+				boostSetup(t, 0, 9)
+				initAckTracker()
+				setClock(t, "17:29")
+				if pending {
+					send("set", "9")
+				}
+				send(topic, "boost")
+				ackTracker.BindCounter(boostDev, 0x40, 7)
+				setClock(t, "17:31")
+				if status {
+					updateDeviceState(boostDev, boostStatus(3, 9))
+				}
+				ackTracker.ApplySetpointAck(boostDev, 7)
+				drainTX()
+				send("preset/set", "none")
+				expectTX(t, topic, "00")
+			}
+		}
+	}
+}
+
+// A week profile that was not acknowledged before a restart says nothing about the switch points,
+// and setting it again sends it again
+func TestUnacknowledgedWeekProfileAfterRestart(t *testing.T) {
+	old := deviceDataFile
+	deviceDataFile = filepath.Join(t.TempDir(), "devices.json")
+	forgetStatus := func() {
+		programmeStatusMu.Lock()
+		delete(programmeStatus, boostDev)
+		programmeStatusMu.Unlock()
+	}
+	defer func() { deviceDataFile, lastSaved = old, nil; forgetStatus() }()
+	boostSetup(t, 0, 9)
+	setProgrammeStatus(boostDev, []int{4}, statusPending, nil)
+	for range 2 { // the second restart must not forget it either
+		if err := saveDeviceDataErr(); err != nil {
+			t.Fatal(err)
+		}
+		resetTestState()
+		forgetStatus()
+		loadDeviceData()
+	}
+	setClock(t, "16:00")
+	updateDeviceState(boostDev, boostStatus(0, 9))
+	updateDeviceState(boostDev, boostStatus(3, 9))
+	send("preset/set", "none")
+	expectTX(t, "not acknowledged before the restart", "00")
+
+	day := map[int][]ProgrammeSlot{4: {{20, "07:00"}, {14, "17:30"}, {19.5, "24:00"}}}
+	setProgramme(boostDev, day, true)
+	if len(drainTX()) == 0 {
+		t.Fatal("unacknowledged day not sent again")
+	}
+	setProgramme(boostDev, day, true)
+	if tx := drainTX(); len(tx) != 0 {
+		t.Fatalf("sent twice: %v", tx)
+	}
+}
