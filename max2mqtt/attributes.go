@@ -19,8 +19,14 @@ func buildAttributes(deviceID string) map[string]interface{} {
 	}
 
 	stateMutex.RLock()
-	if st, ok := stateCache[deviceID]; ok && st.ValvePosition != nil {
-		attrs["valve_position"] = *st.ValvePosition
+	if st, ok := stateCache[deviceID]; ok {
+		if st.ValvePosition != nil {
+			attrs["valve_position"] = *st.ValvePosition
+		}
+		// During a boost the climate entity shows "heat"; this is what applies after it
+		if hvac := map[string]string{"auto": "auto", "manual": "heat"}[st.ModeBeforeBoost]; hvac != "" && st.Mode == "boost" {
+			attrs["mode_before_boost"] = hvac
+		}
 	}
 	stateMutex.RUnlock()
 

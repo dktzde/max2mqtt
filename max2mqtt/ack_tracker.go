@@ -77,6 +77,7 @@ type climateSnapshot struct {
 	PresetMode, Until   string
 	ModeBeforeBoost     string
 	SetpointBeforeBoost float64
+	BoostSince          int64
 }
 
 func takeClimateSnapshot(deviceID string) *climateSnapshot {
@@ -90,13 +91,14 @@ func takeClimateSnapshot(deviceID string) *climateSnapshot {
 		Temperature: d.Temperature, Mode: d.Mode, HVACMode: d.HVACMode,
 		PresetMode: d.PresetMode, Until: d.Until,
 		ModeBeforeBoost: d.ModeBeforeBoost, SetpointBeforeBoost: d.SetpointBeforeBoost,
+		BoostSince: d.BoostSince,
 	}
 }
 
 func (c *climateSnapshot) applyTo(d *MaxDeviceData) {
 	d.Temperature, d.Mode, d.HVACMode = c.Temperature, c.Mode, c.HVACMode
 	d.PresetMode, d.Until = c.PresetMode, c.Until
-	d.ModeBeforeBoost, d.SetpointBeforeBoost = c.ModeBeforeBoost, c.SetpointBeforeBoost
+	d.ModeBeforeBoost, d.SetpointBeforeBoost, d.BoostSince = c.ModeBeforeBoost, c.SetpointBeforeBoost, c.BoostSince
 }
 
 type AckTracker struct {
@@ -165,6 +167,20 @@ func (a *AckTracker) TrackSetpoint(deviceID string, temp float64, mode, hvacMode
 	}
 	a.trackPending(deviceID, &PendingSetpoint{Temperature: temp, Mode: mode, HVACMode: hvacMode})
 	slog.Debug("Tracking pending SetTemperature", "device", deviceID, "temp", temp, "mode", mode, "hvac", hvacMode)
+}
+
+// PendingMode returns the mode of a SetTemperature command the device has not acknowledged yet,
+// "" without one
+func (a *AckTracker) PendingMode(deviceID string) string {
+	if a == nil {
+		return ""
+	}
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	if p, ok := a.pendingSetTemp[deviceID]; ok {
+		return p.Mode
+	}
+	return ""
 }
 
 // trackPending stores a pending setpoint. Called before the command changes the state cache
@@ -324,8 +340,8 @@ func (a *AckTracker) ApplySetpointAck(deviceID string, cnt int) bool {
 	if temp > 0 {
 		existing.Temperature = temp
 	}
-	if mode == "boost" && existing.Mode != "boost" {
-		existing.ModeBeforeBoost, existing.SetpointBeforeBoost = existing.Mode, existing.Temperature
+	if mode == "boost" && exists {
+		rememberBeforeBoost(existing)
 	}
 	if mode != "" {
 		existing.Mode = mode
@@ -348,6 +364,7 @@ func (a *AckTracker) ApplySetpointAck(deviceID string, cnt int) bool {
 		verificationMgr.CheckVerification(deviceID, temp)
 	}
 	publishState(deviceID, &pub)
+	publishAttributes(deviceID)
 	return true
 }
 
