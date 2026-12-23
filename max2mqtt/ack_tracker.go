@@ -49,6 +49,10 @@ type PendingSetpoint struct {
 	Mode        string
 	HVACMode    string
 	Until       string // vacation end "YYYY-MM-DD HH:MM", empty for other modes
+	// BeforeMode and BeforeTemp (0 = week program), only for a boost: what a command sent before it
+	// and not acknowledged yet had set. The state cache does not hold that yet.
+	BeforeMode string
+	BeforeTemp float64
 	// Counters holds the message counters of the SetTemperature telegrams sent for this setpoint
 	// (first try and retries). Only an Ack carrying one of them applies the setpoint.
 	Counters map[int]bool
@@ -77,7 +81,7 @@ type climateSnapshot struct {
 	PresetMode, Until   string
 	ModeBeforeBoost     string
 	SetpointBeforeBoost float64
-	BoostSince          int64
+	OverrideUntil       int64
 }
 
 func takeClimateSnapshot(deviceID string) *climateSnapshot {
@@ -91,14 +95,14 @@ func takeClimateSnapshot(deviceID string) *climateSnapshot {
 		Temperature: d.Temperature, Mode: d.Mode, HVACMode: d.HVACMode,
 		PresetMode: d.PresetMode, Until: d.Until,
 		ModeBeforeBoost: d.ModeBeforeBoost, SetpointBeforeBoost: d.SetpointBeforeBoost,
-		BoostSince: d.BoostSince,
+		OverrideUntil: d.OverrideUntil,
 	}
 }
 
 func (c *climateSnapshot) applyTo(d *MaxDeviceData) {
 	d.Temperature, d.Mode, d.HVACMode = c.Temperature, c.Mode, c.HVACMode
 	d.PresetMode, d.Until = c.PresetMode, c.Until
-	d.ModeBeforeBoost, d.SetpointBeforeBoost, d.BoostSince = c.ModeBeforeBoost, c.SetpointBeforeBoost, c.BoostSince
+	d.ModeBeforeBoost, d.SetpointBeforeBoost, d.OverrideUntil = c.ModeBeforeBoost, c.SetpointBeforeBoost, c.OverrideUntil
 }
 
 type AckTracker struct {
@@ -169,18 +173,17 @@ func (a *AckTracker) TrackSetpoint(deviceID string, temp float64, mode, hvacMode
 	slog.Debug("Tracking pending SetTemperature", "device", deviceID, "temp", temp, "mode", mode, "hvac", hvacMode)
 }
 
-// PendingMode returns the mode of a SetTemperature command the device has not acknowledged yet,
-// "" without one
-func (a *AckTracker) PendingMode(deviceID string) string {
+// beforePendingBoost returns what an unacknowledged command before the pending boost had set
+func (a *AckTracker) beforePendingBoost(deviceID string) (string, float64) {
 	if a == nil {
-		return ""
+		return "", 0
 	}
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
 	if p, ok := a.pendingSetTemp[deviceID]; ok {
-		return p.Mode
+		return p.BeforeMode, p.BeforeTemp
 	}
-	return ""
+	return "", 0
 }
 
 // trackPending stores a pending setpoint. Called before the command changes the state cache
@@ -199,6 +202,13 @@ func (a *AckTracker) trackPending(deviceID string, p *PendingSetpoint) {
 		// The cache now holds the optimistic state of the old command, i.e. the state after it
 		p.Previous = old.Previous
 		p.Earlier = append(append([]earlierSetpoint(nil), old.Earlier...), earlierSetpoint{Counters: old.Counters, After: now})
+	}
+	if old, ok := a.pendingSetTemp[deviceID]; ok && p.Mode == "boost" {
+		if old.Mode == "boost" {
+			p.BeforeMode, p.BeforeTemp = old.BeforeMode, old.BeforeTemp
+		} else {
+			p.BeforeMode, p.BeforeTemp = old.Mode, old.Temperature
+		}
 	}
 	a.pendingSetTemp[deviceID] = p
 }
@@ -326,22 +336,23 @@ func (a *AckTracker) ApplySetpointAck(deviceID string, cnt int) bool {
 	}
 	delete(a.pendingSetTemp, deviceID)
 	temp, mode, hvac, until := pending.Temperature, pending.Mode, pending.HVACMode, pending.Until
-	a.mutex.Unlock()
 
 	slog.Info("SetTemperature Ack — applying expected state", "device", deviceID, "temp", temp, "mode", mode)
 
+	// a.mutex stays held until the cache has the new mode (see setpointModeBits)
 	stateMutex.Lock()
 	existing, exists := stateCache[deviceID]
 	if !exists {
 		existing = &MaxDeviceData{}
 		stateCache[deviceID] = existing
 	}
-	// 0 = week program temperature (auto): not known until the next status message
-	if temp > 0 {
+	// 0 = week program temperature (auto): not known until the next status message. A boost is sent
+	// without a temperature: the setpoint the device reported last stays
+	if temp > 0 && mode != "boost" {
 		existing.Temperature = temp
 	}
 	if mode == "boost" && exists {
-		rememberBeforeBoost(existing)
+		rememberBeforeBoost(deviceID, existing, pending.BeforeMode, pending.BeforeTemp)
 	}
 	if mode != "" {
 		existing.Mode = mode
@@ -359,6 +370,7 @@ func (a *AckTracker) ApplySetpointAck(deviceID string, cnt int) bool {
 	}
 	pub := *existing
 	stateMutex.Unlock()
+	a.mutex.Unlock()
 
 	if verificationMgr != nil {
 		verificationMgr.CheckVerification(deviceID, temp)

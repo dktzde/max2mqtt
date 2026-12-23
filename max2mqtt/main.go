@@ -607,7 +607,7 @@ func updateDeviceState(srcAddr string, newData *MaxDeviceData) {
 	}
 
 	if newData.Mode == "boost" && exists {
-		rememberBeforeBoost(existing) // a device first heard in a boost: not known
+		rememberBeforeBoost(srcAddr, existing, "", 0) // a device first heard in a boost: not known
 	}
 	if newData.Mode != "" {
 		existing.Mode = newData.Mode
@@ -738,7 +738,8 @@ type MaxDeviceData struct {
 	// Mode and setpoint before the current boost, to end it with preset none
 	ModeBeforeBoost     string  `json:"mode_before_boost,omitempty"`
 	SetpointBeforeBoost float64 `json:"setpoint_before_boost,omitempty"`
-	BoostSince          int64   `json:"boost_since,omitempty"` // Unix time of the first boost telegram
+	// OverrideUntil: end of a setpoint set in auto mode before the boost (Unix time), see overrideEnd
+	OverrideUntil int64 `json:"override_until,omitempty"`
 }
 
 // convert pointer to string for appropriate logging
@@ -1614,7 +1615,7 @@ func handleMQTTPresetCommand(client mqtt.Client, msg mqtt.Message) {
 			targetTemp = setpointBeforeBoost
 			if modeBits == 0x00 {
 				// auto: week program, or the setpoint set before the boost while it still applies
-				targetTemp, _ = overrideBeforeBoost(deviceID)
+				targetTemp = overrideBeforeBoost(deviceID)
 			}
 			if modeBits == 0x02 {
 				modeBits = 0x00 // vacation cannot be restored without its end date: auto
@@ -1644,11 +1645,12 @@ func handleMQTTPresetCommand(client mqtt.Client, msg mqtt.Message) {
 	}
 	sendCommand(deviceID, 0x40, []byte{payloadByte}, fmt.Sprintf("Set Preset %s", preset))
 
+	beforeMode, beforeTemp := ackTracker.beforePendingBoost(deviceID)
 	stateMutex.Lock()
 	if existing, ok := stateCache[deviceID]; ok {
 		existing.PresetMode = preset
 		if modeBits == 0x03 {
-			rememberBeforeBoost(existing)
+			rememberBeforeBoost(deviceID, existing, beforeMode, beforeTemp)
 		}
 		if targetTemp > 0 && modeBits != 0x03 {
 			existing.Temperature = targetTemp

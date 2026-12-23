@@ -398,6 +398,7 @@ func setProgramme(deviceID string, days map[int][]ProgrammeSlot, send bool) {
 		programmes[deviceID] = prog
 	}
 	var toSend []int
+	changed := false
 	for day := range weekDays {
 		slots, ok := days[day]
 		if !ok {
@@ -410,9 +411,13 @@ func setProgramme(deviceID string, days map[int][]ProgrammeSlot, send bool) {
 				toSend = append(toSend, day)
 			}
 		}
+		changed = changed || !slotsEqual(prog[weekDays[day]], slots)
 		prog[weekDays[day]] = slots
 	}
 	programmeMu.Unlock()
+	if changed {
+		forgetOverride(deviceID)
+	}
 
 	groups, single := groupDays(deviceID, toSend, days)
 	for _, g := range groups {

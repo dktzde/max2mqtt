@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
@@ -15,12 +16,20 @@ import (
 var timeNow = time.Now
 
 // rememberBeforeBoost stores what applies after the boost that starts now; a renewed boost keeps
-// the values from before the first one. The caller holds stateMutex.
-func rememberBeforeBoost(d *MaxDeviceData) {
-	if d.Mode == "boost" {
-		return
+// the values from before the first one. beforeMode and beforeTemp come from a command that was sent
+// before the boost and not acknowledged yet (see trackPending), "" without one. The caller holds
+// stateMutex.
+func rememberBeforeBoost(deviceID string, d *MaxDeviceData, beforeMode string, beforeTemp float64) {
+	if beforeMode == "" {
+		if d.Mode == "boost" {
+			return
+		}
+		beforeMode, beforeTemp = d.Mode, d.Temperature
 	}
-	d.ModeBeforeBoost, d.SetpointBeforeBoost, d.BoostSince = d.Mode, d.Temperature, timeNow().Unix()
+	d.ModeBeforeBoost, d.SetpointBeforeBoost, d.OverrideUntil = beforeMode, beforeTemp, 0
+	if beforeMode == "auto" && beforeTemp > 0 {
+		d.OverrideUntil = overrideEnd(deviceID, beforeTemp, timeNow())
+	}
 }
 
 // setpointModeBits returns the mode a new setpoint is sent with: auto and manual stay, a boost
@@ -28,69 +37,84 @@ func rememberBeforeBoost(d *MaxDeviceData) {
 // device has not acknowledged yet counts as done, so "heat" and a setpoint sent right after it
 // stay manual.
 func setpointModeBits(deviceID string) byte {
+	// Hold both locks (same order as in ApplySetpointAck), so an Ack cannot move the mode from the
+	// pending command to the cache between the two lookups
+	var pending *PendingSetpoint
+	if ackTracker != nil {
+		ackTracker.mutex.Lock()
+		defer ackTracker.mutex.Unlock()
+		pending = ackTracker.pendingSetTemp[deviceID]
+	}
 	mode, before := "", ""
 	stateMutex.RLock()
 	if d, ok := stateCache[deviceID]; ok {
 		mode, before = d.Mode, d.ModeBeforeBoost
 	}
 	stateMutex.RUnlock()
-	if pending := ackTracker.PendingMode(deviceID); pending != "" {
-		if pending == "boost" && mode != "boost" {
-			before = mode
+	if pending != nil {
+		if pending.Mode == "boost" {
+			if pending.BeforeMode != "" {
+				before = pending.BeforeMode
+			} else if mode != "boost" {
+				before = mode
+			}
 		}
-		mode = pending
+		mode = pending.Mode
 	}
-	if mode == "boost" {
-		if before == "manual" {
-			return 0x01
-		}
-		return 0x00
-	}
-	if mode == "auto" {
+	switch {
+	case mode == "auto", mode == "boost" && before != "manual":
 		return 0x00
 	}
 	return 0x01
 }
 
-// programmeSlotAt returns the index and temperature of the week profile slot at a time
-func programmeSlotAt(deviceID string, t time.Time) (int, float64, bool) {
-	programmeMu.Lock()
-	defer programmeMu.Unlock()
-	hm := t.Format("15:04")
-	for i, s := range programmes[deviceID][strings.ToLower(t.Weekday().String())] {
-		if s.Until > hm {
-			return i, s.Temp, true
-		}
-	}
-	return 0, 0, false
-}
-
-// overrideBeforeBoost returns the setpoint that was set in auto mode before the boost and would
-// still apply without the boost: it differs from the week profile and no switch point has passed
-// since the boost started. Without a known week profile there is nothing to restore.
-func overrideBeforeBoost(deviceID string) (float64, bool) {
-	stateMutex.RLock()
-	d, ok := stateCache[deviceID]
-	if !ok || d.ModeBeforeBoost != "auto" || d.BoostSince == 0 || d.SetpointBeforeBoost == 0 {
-		stateMutex.RUnlock()
-		return 0, false
-	}
-	temp, since := d.SetpointBeforeBoost, time.Unix(d.BoostSince, 0).In(timeNow().Location())
-	stateMutex.RUnlock()
-
-	now := timeNow()
-	slotThen, _, okThen := programmeSlotAt(deviceID, since)
-	slotNow, programmeTemp, okNow := programmeSlotAt(deviceID, now)
-	if !okThen || !okNow || since.Format(time.DateOnly) != now.Format(time.DateOnly) || slotThen != slotNow || temp == programmeTemp {
-		return 0, false
-	}
+// overrideEnd returns when a setpoint set in auto mode ends: the next switch point of the week
+// profile (Unix time). 0 when there is nothing to keep: the setpoint is the one of the profile or
+// the window open temperature (that comes from the window, not from the user), or the profile is
+// not known for sure (none, or a change the device has not acknowledged).
+func overrideEnd(deviceID string, temp float64, now time.Time) int64 {
 	cfg := getDeviceConfig(deviceID)
 	configMutex.RLock()
 	windowOpen := cfg.TempsKnown && temp == cfg.WindowOpenTemp
 	configMutex.RUnlock()
-	// The window open temperature comes from the window, not from the user
-	if windowOpen {
-		return 0, false
+	day := strings.ToLower(now.Weekday().String())
+	if st, sent := programmeStatusOf(deviceID)[day]; windowOpen || sent && st.State != "acknowledged" {
+		return 0
 	}
-	return temp, true
+	programmeMu.Lock()
+	defer programmeMu.Unlock()
+	hm := now.Format("15:04")
+	for _, s := range programmes[deviceID][day] {
+		if s.Until <= hm {
+			continue
+		}
+		var h, m int
+		if _, err := fmt.Sscanf(s.Until, "%d:%d", &h, &m); err != nil || s.Temp == temp {
+			return 0
+		}
+		return time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location()).Unix()
+	}
+	return 0
+}
+
+// overrideBeforeBoost returns the setpoint that was set in auto mode before the boost while it
+// would still apply without the boost, otherwise 0 (week program)
+func overrideBeforeBoost(deviceID string) float64 {
+	stateMutex.RLock()
+	defer stateMutex.RUnlock()
+	d, ok := stateCache[deviceID]
+	if !ok || d.ModeBeforeBoost != "auto" || timeNow().Unix() >= d.OverrideUntil {
+		return 0
+	}
+	return d.SetpointBeforeBoost
+}
+
+// forgetOverride is called when the week profile changes: its switch points no longer tell how long
+// a setpoint from before the boost applies
+func forgetOverride(deviceID string) {
+	stateMutex.Lock()
+	if d, ok := stateCache[deviceID]; ok {
+		d.OverrideUntil = 0
+	}
+	stateMutex.Unlock()
 }

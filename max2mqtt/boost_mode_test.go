@@ -224,3 +224,86 @@ func TestPresetNoneIgnoresWindowOpenTemperature(t *testing.T) {
 	send("preset/set", "none")
 	expectTX(t, "window open temperature", "00")
 }
+
+// "heat", boost and a setpoint before the device acknowledged anything: manual stays
+func TestPendingHeatThenBoostThenSetpoint(t *testing.T) {
+	for _, topic := range []string{"mode/set", "preset/set"} {
+		boostSetup(t, 0, 14)
+		initAckTracker()
+		send("mode/set", "heat")
+		send(topic, "boost")
+		send(topic, "boost")
+		send("set", "15.5")
+		expectTX(t, topic, "5c", "c0", "c0", "5f")
+		ackTracker = nil
+	}
+}
+
+// the same with the Ack of the boost before the setpoint
+func TestPendingHeatThenBoostAcked(t *testing.T) {
+	for _, topic := range []string{"mode/set", "preset/set"} {
+		boostSetup(t, 0, 14)
+		initAckTracker()
+		send("mode/set", "heat")
+		send(topic, "boost")
+		ackTracker.BindCounter(boostDev, 0x40, 7)
+		if !ackTracker.ApplySetpointAck(boostDev, 7) {
+			t.Fatal("Ack not applied")
+		}
+		drainTX()
+		send("set", "15.5")
+		expectTX(t, topic, "5f")
+		ackTracker = nil
+	}
+}
+
+// the device reports another setpoint between the boost command and its Ack
+func TestBoostAckKeepsReportedSetpoint(t *testing.T) {
+	boostSetup(t, 1, 14)
+	initAckTracker()
+	defer func() { ackTracker = nil }()
+	send("mode/set", "boost")
+	ackTracker.BindCounter(boostDev, 0x40, 7)
+	updateDeviceState(boostDev, boostStatus(1, 18))
+	ackTracker.ApplySetpointAck(boostDev, 7)
+	drainTX()
+	send("preset/set", "none")
+	expectTX(t, "manual 18 °C", "64")
+}
+
+// A week profile changed during the boost says nothing about the switch points until now
+func TestWeekProfileChangedDuringBoost(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		until string
+		want  string
+	}{{"changed", "18:00", "00"}, {"unchanged", "17:30", "12"}} {
+		boostSetup(t, 0, 9)
+		setClock(t, "16:00")
+		updateDeviceState(boostDev, boostStatus(3, 9))
+		setProgramme(boostDev, map[int][]ProgrammeSlot{4: {{20, "07:00"}, {14, c.until}, {19.5, "24:00"}}}, false)
+		send("preset/set", "none")
+		expectTX(t, c.name, c.want)
+	}
+}
+
+func TestOverrideEnd(t *testing.T) {
+	boostSetup(t, 0, 9)
+	setClock(t, "16:00")
+	if got := time.Unix(overrideEnd(boostDev, 9, timeNow()), 0).Format("02 15:04"); got != "23 17:30" {
+		t.Fatalf("next switch point: %s", got)
+	}
+	setClock(t, "23:00")
+	if got := time.Unix(overrideEnd(boostDev, 9, timeNow()), 0).Format("02 15:04"); got != "24 00:00" {
+		t.Fatalf("end of the day: %s", got)
+	}
+	setProgrammeStatus(boostDev, []int{4}, "pending", nil)
+	defer func() {
+		programmeStatusMu.Lock()
+		delete(programmeStatus, boostDev)
+		programmeStatusMu.Unlock()
+	}()
+	if got := overrideEnd(boostDev, 9, timeNow()); got != 0 {
+		t.Fatalf("profile not acknowledged yet: %d", got)
+	}
+}
