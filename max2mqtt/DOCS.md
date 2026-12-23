@@ -282,12 +282,16 @@ Presets on the climate entity, as in the MAX! Cube integration (HVAC modes remai
 
 | Preset | Sends | Shown when |
 |---|---|---|
-| `comfort`, `eco`, `Window Open` | that temperature from the device config, mode kept (auto: until the next switch point; from boost/vacation: manual) | the setpoint equals it |
+| `comfort`, `eco`, `Window Open` | that temperature from the device config, mode kept (auto: until the next switch point; in a boost: the mode from before it; from vacation: manual) | the setpoint equals it |
 | `On` | 30.5 °C (valve fully open), mode kept | the setpoint is 30.5 °C |
 | `boost` | boost mode (`0x40` with temperature 0) | the device is in boost |
-| `none` | in boost: back to the mode and setpoint from before the boost; otherwise auto (week program) | none of the above |
+| `none` | in boost: back to the mode and setpoint from before the boost (see below); otherwise auto (week program) | none of the above |
 
 `comfort`, `eco` and `Window Open` need known config values ([import](#unknown-config-values-import-first)); `Window Open` is also what a linked shutter contact sets when the window opens.
+
+**Setpoint during a boost:** a new setpoint ends the boost and the thermostat returns to the mode from before it: auto keeps the setpoint until the next switch point, manual keeps it for good. Manual mode only comes from choosing it (`heat`, or on the device), also during a boost. If the mode from before the boost is not known, the bridge uses auto. The climate attribute `mode_before_boost` (`auto` or `heat`) shows during a boost what applies after it; the climate entity itself shows `heat` then.
+
+**End of a boost:** a boost that runs out on the thermostat keeps a setpoint that was set in auto mode before it. A boost ended from Home Assistant with preset `none` does the same, as long as no switch point has passed since the boost started and the bridge knows the [week profile](#week-profile-0x10); otherwise the week program applies.
 
 ### Vacation mode
 

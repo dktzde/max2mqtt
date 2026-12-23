@@ -1,3 +1,11 @@
+## 1.11.0
+
+<sub>2026-12-23</sub>
+
+- **Setpoint during a boost keeps the mode:** a new setpoint (or the presets `comfort`, `eco`, `Window Open`, `On`) sent during a boost no longer switches the thermostat to manual mode for good. It returns to the mode from before the boost: auto with the new setpoint until the next switch point, or manual if it was manual before. Choosing `heat` during a boost still switches to manual, also when the setpoint follows immediately. If the mode from before the boost is not known, the bridge uses auto. A setpoint in vacation mode still switches to manual
+- **Preset `none` keeps a changed setpoint:** ending a boost from Home Assistant returned to the week program temperature even when another setpoint had been set in auto mode before the boost. The bridge now sends that setpoint again, unless a switch point has passed or the week profile is not known. A boost that runs out on the thermostat already kept it
+- **New climate attribute `mode_before_boost`** (`auto` or `heat`), only during a boost: what applies after it. The climate entity shows `heat` during every boost
+
 ## 1.10.0
 
 <sub>2026-12-14</sub>
