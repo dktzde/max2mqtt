@@ -31,9 +31,10 @@ type beforeBoost struct {
 }
 
 // rememberBeforeBoost stores what applies after the boost that starts now; a renewed boost keeps
-// the values from before the first one. The caller holds stateMutex.
+// the values from before the first one. Without keep_mode_after_boost only the state cache counts,
+// not a pending command. The caller holds stateMutex.
 func rememberBeforeBoost(deviceID string, d *MaxDeviceData, b beforeBoost) {
-	if b.Mode == "" {
+	if b.Mode == "" || !config.KeepModeAfterBoost {
 		if d.Mode == "boost" {
 			return
 		}

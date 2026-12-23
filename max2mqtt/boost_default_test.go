@@ -45,6 +45,16 @@ func TestBoostDefaultAsBefore(t *testing.T) {
 		{"boost from Home Assistant, none", func() { status(0, 9); preset("boost"); preset("none") }, "c0 00"},
 		{"boost, auto, setpoint", func() { status(0, 14); status(3, 14); mode("auto"); status(0, 14); set("15.5") }, "00 1f"},
 		{"boost, heat, setpoint", func() { status(0, 14); status(3, 14); mode("heat"); set("15.5") }, "5c 5f"},
+		{"heat and boost without an Ack, status, none", func() { status(0, 14); mode("heat"); mode("boost"); status(3, 14); preset("none") }, "5c c0 00"},
+		{"heat and boost, Ack of the boost, none", func() {
+			status(0, 14)
+			mode("heat")
+			mode("boost")
+			ackTracker.BindCounter(dev, 0x40, 7)
+			ackTracker.ApplySetpointAck(dev, 7)
+			preset("none")
+		}, "5c c0 00"},
+		{"heat and preset boost without an Ack, none", func() { status(0, 14); mode("heat"); preset("boost"); preset("none") }, "5c c0 00"},
 		{"heat and setpoint without an Ack", func() { status(0, 14); mode("heat"); set("15.5") }, "5c 1f"},
 	} {
 		resetTestState()
