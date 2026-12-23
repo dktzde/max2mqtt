@@ -1,3 +1,9 @@
+## 1.11.1
+
+<sub>2026-12-23</sub>
+
+- **Boost behaviour of 1.11.0 is now an option, off by default:** `keep_mode_after_boost`. Without it the bridge does what it did up to 1.10.0: a setpoint sent during a boost switches the thermostat to manual mode, preset `none` returns from auto mode to the week program. Existing automations therefore keep working without a change. With `true` the bridge behaves as described under 1.11.0, including the attribute `mode_before_boost`
+
 ## 1.11.0
 
 <sub>2026-12-23</sub>

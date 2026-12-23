@@ -72,5 +72,6 @@ func resetTestState() *fakeMQTT {
 	txMgr = nil
 	verificationMgr = nil
 	ackTracker = nil
+	config.KeepModeAfterBoost = false
 	return fc
 }

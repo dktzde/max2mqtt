@@ -24,7 +24,7 @@ func buildAttributes(deviceID string) map[string]interface{} {
 			attrs["valve_position"] = *st.ValvePosition
 		}
 		// During a boost the climate entity shows "heat"; this is what applies after it
-		if hvac := map[string]string{"auto": "auto", "manual": "heat"}[st.ModeBeforeBoost]; hvac != "" && st.Mode == "boost" {
+		if hvac := map[string]string{"auto": "auto", "manual": "heat"}[st.ModeBeforeBoost]; hvac != "" && st.Mode == "boost" && config.KeepModeAfterBoost {
 			attrs["mode_before_boost"] = hvac
 		}
 	}

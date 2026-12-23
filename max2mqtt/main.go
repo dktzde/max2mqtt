@@ -36,6 +36,9 @@ type Config struct {
 
 	// AcceptUnknownDevices creates every device heard, also those not paired with the bridge
 	AcceptUnknownDevices bool `json:"accept_unknown_devices"`
+	// KeepModeAfterBoost: a setpoint sent during a boost returns to the mode from before it instead
+	// of manual, and preset none restores a setpoint set in auto mode before the boost
+	KeepModeAfterBoost bool `json:"keep_mode_after_boost"`
 }
 
 // Global state
@@ -162,6 +165,13 @@ func loadEnvOverrides() {
 	loadEnvString("GATEWAY_ID", &config.GatewayID)
 	loadEnvString("LOG_LEVEL", &config.LogLevel)
 	loadEnvInt("BAUD_RATE", &config.BaudRate)
+	loadEnvBool("KEEP_MODE_AFTER_BOOST", &config.KeepModeAfterBoost)
+}
+
+func loadEnvBool(key string, target *bool) {
+	if val, err := strconv.ParseBool(os.Getenv(key)); err == nil {
+		*target = val
+	}
 }
 
 func loadEnvString(key string, target *string) {
@@ -607,7 +617,8 @@ func updateDeviceState(srcAddr string, newData *MaxDeviceData) {
 		existing.ValvePosition = newData.ValvePosition
 	}
 
-	if newData.Mode == "boost" && (exists || before.Mode != "") { // a device first heard in a boost: not known
+	// a device first heard in a boost: not known (without the option it counts as manual, as before)
+	if newData.Mode == "boost" && (exists || before.Mode != "" || !config.KeepModeAfterBoost) {
 		rememberBeforeBoost(srcAddr, existing, before)
 	}
 	if newData.Mode != "" {
