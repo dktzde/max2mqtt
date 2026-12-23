@@ -34,6 +34,10 @@ See [App ReadMe](max2mqtt/README.md) and [Documentation](max2mqtt/DOCS.md).
 
 The app is built for `amd64` and `aarch64`. Every pull request and every push to `main` test-builds it for both, each on a GitHub runner of that architecture, and checks the image. **I have no `aarch64` hardware (such as a Raspberry Pi) to test on myself**, so on `aarch64` only these automatic test builds check the app, not a real device.
 
+## Good to know: a new setpoint during vacation mode
+
+A new setpoint during vacation mode ends the vacation and leaves the thermostat in **manual mode** for good. The bridge does not correct this automatically, because it cannot know what you want: go on with the vacation at the new temperature, or end it and return to the week program. To change the temperature, send `max/<id>/vacation/set` again with the new temperature and the end date; to end the vacation, send `off` there or choose `auto`.
+
 ## Week profile card (pre-release)
 
 Edit the week programme of your thermostats as a curve in the dashboard: [max-week-profile-card](https://github.com/dktzde/max-week-profile-card) (HACS, type Dashboard). Drag steps and edges, edit Mon–Fri or Sat–Sun at once, send only the changed days and see per day whether the thermostat confirmed it. It reads the `programme` attribute of max2mqtt and writes through its week profile entities. Still a pre-release – feedback welcome.
@@ -50,6 +54,7 @@ Who made what, newest first. Full list with dates: [CHANGELOG](max2mqtt/CHANGELO
 
 **This fork, [dktzde/max2mqtt](https://github.com/dktzde/max2mqtt)** (since 2026-10-24):
 
+- **v1.11.0** (2026-12-23) — A setpoint during a boost keeps auto or manual mode, preset `none` keeps a changed setpoint, attribute `mode_before_boost`
 - **v1.10.0** (2026-12-14) — Eco push button as event entity (comfort/eco), battery and RF error
 - **v1.9.2** (2026-11-18) — Display Mode only for wall thermostats
 - **v1.9.1** (2026-11-18) — Notifications name the device (Home Assistant name and radio address)

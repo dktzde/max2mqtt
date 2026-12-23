@@ -40,7 +40,7 @@ func TestDeviceDataSurvivesRestart(t *testing.T) {
 	if !cfg.TempsKnown || cfg.EcoTemp != 12 || cfg.GroupID != 3 || !cfg.IsRadiator {
 		t.Fatalf("config after restart: %+v", cfg)
 	}
-	if getModeFromCache(dev) != 0x00 {
+	if setpointModeBits(dev) != 0x00 {
 		t.Fatal("mode not restored: a setpoint change would switch to manual")
 	}
 	if len(programmes[dev]["monday"]) != 2 {

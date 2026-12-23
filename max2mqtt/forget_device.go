@@ -80,6 +80,7 @@ func forgetDeviceCaches(deviceID string) {
 	valveMutex.Unlock()
 	programmeMu.Lock()
 	delete(programmes, deviceID)
+	delete(programmeUnsure, deviceID)
 	programmeMu.Unlock()
 	programmeStatusMu.Lock()
 	delete(programmeStatus, deviceID)

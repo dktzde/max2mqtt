@@ -51,6 +51,10 @@ For a network CUL the log shows `Opened CUL TCP connection`; `baud_rate` is only
 - **Every command waits for the device's Ack** and is sent again without one; a Home Assistant notification names the device if it still fails.
 - **Config entities** for temperatures, valve, display, group, week profile (per day or Mon–Fri/Sat–Sun at once), forget device, factory reset.
 - **Vacation mode:** hold a temperature until a date/time (`max/<id>/vacation/set`, see Documentation).
+  - ⚠️ **A new setpoint during vacation mode ends the vacation and leaves the thermostat in manual mode for good.** The bridge does not correct this automatically, because it cannot know what you want: go on with the vacation at the new temperature, or end it and return to the week program. Say it explicitly instead:
+    - other temperature, vacation goes on: send `max/<id>/vacation/set` again with the new temperature and the end date
+    - end the vacation: send `off` to `max/<id>/vacation/set` or choose `auto` (week program)
+- **Setpoint during a boost:** auto stays auto (new setpoint until the next switch point), manual stays manual.
 - **Sensors:** valve position, battery, RF error, window contacts, duty cycle and TX credits.
 - **Eco push button:** each press is an event (`comfort`/`eco`) for automations; battery and RF error. The bridge does not switch thermostats because of a press.
 - **Duty cycle (1 %)** respected via the CUL credits; week profiles never block direct commands.

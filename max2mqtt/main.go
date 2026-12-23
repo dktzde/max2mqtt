@@ -585,6 +585,7 @@ func updateDeviceState(srcAddr string, newData *MaxDeviceData) {
 	if newData.Mode != "" {
 		ackTracker.StatusReceived(srcAddr)
 	}
+	before := ackTracker.beforePendingBoost(srcAddr)
 	stateMutex.Lock()
 	existing, exists := stateCache[srcAddr]
 	if !exists {
@@ -606,9 +607,8 @@ func updateDeviceState(srcAddr string, newData *MaxDeviceData) {
 		existing.ValvePosition = newData.ValvePosition
 	}
 
-	if newData.Mode == "boost" && existing.Mode != "boost" {
-		// Remember what to return to when the boost is ended from Home Assistant (preset none)
-		existing.ModeBeforeBoost, existing.SetpointBeforeBoost = existing.Mode, existing.Temperature
+	if newData.Mode == "boost" && (exists || before.Mode != "") { // a device first heard in a boost: not known
+		rememberBeforeBoost(srcAddr, existing, before)
 	}
 	if newData.Mode != "" {
 		existing.Mode = newData.Mode
@@ -739,6 +739,8 @@ type MaxDeviceData struct {
 	// Mode and setpoint before the current boost, to end it with preset none
 	ModeBeforeBoost     string  `json:"mode_before_boost,omitempty"`
 	SetpointBeforeBoost float64 `json:"setpoint_before_boost,omitempty"`
+	// OverrideUntil: end of a setpoint set in auto mode before the boost (Unix time), see overrideEnd
+	OverrideUntil int64 `json:"override_until,omitempty"`
 }
 
 // convert pointer to string for appropriate logging
@@ -1066,17 +1068,16 @@ func handleMQTTCommand(client mqtt.Client, msg mqtt.Message) {
 		return
 	}
 
+	sendSetpoint(srcAddr, temp)
+}
+
+// sendSetpoint sends a new setpoint and keeps the mode (see setpointModeBits)
+func sendSetpoint(srcAddr string, temp float64) {
 	slog.Info("Processing set temperature command", "temp", temp, "src", srcAddr)
 
-	// Preserve current mode from state cache (default to Manual if unknown)
-	modeBits := getModeFromCache(srcAddr)
+	modeBits := setpointModeBits(srcAddr)
 	modeStr := "manual"
 	hvacMode := "heat"
-	// If device is in boost/vacation, applying a setpoint should switch to manual
-	if modeBits == 0x02 || modeBits == 0x03 {
-		slog.Debug("SetTemp: boost/vacation → Manual for setpoint", "src", srcAddr, "prev_mode_bits", modeBits)
-		modeBits = 0x01
-	}
 	switch modeBits {
 	case 0x00:
 		modeStr, hvacMode = "auto", "auto"
@@ -1589,11 +1590,8 @@ func handleMQTTPresetCommand(client mqtt.Client, msg mqtt.Message) {
 		modeBeforeBoost, setpointBeforeBoost = existing.ModeBeforeBoost, existing.SetpointBeforeBoost
 	}
 	stateMutex.RUnlock()
-	// Temperature presets keep auto/manual; from boost or vacation they switch to manual
-	keepBits := modeStringToBits(mode)
-	if keepBits > 0x01 {
-		keepBits = 0x01
-	}
+	// Temperature presets keep the mode like any other setpoint
+	keepBits := setpointModeBits(deviceID)
 
 	var modeBits byte
 	var targetTemp float64
@@ -1617,7 +1615,8 @@ func handleMQTTPresetCommand(client mqtt.Client, msg mqtt.Message) {
 			modeBits = modeStringToBits(modeBeforeBoost)
 			targetTemp = setpointBeforeBoost
 			if modeBits == 0x00 {
-				targetTemp = 0 // auto: week program
+				// auto: week program, or the setpoint set before the boost while it still applies
+				targetTemp = overrideBeforeBoost(deviceID)
 			}
 			if modeBits == 0x02 {
 				modeBits = 0x00 // vacation cannot be restored without its end date: auto
@@ -1647,11 +1646,12 @@ func handleMQTTPresetCommand(client mqtt.Client, msg mqtt.Message) {
 	}
 	sendCommand(deviceID, 0x40, []byte{payloadByte}, fmt.Sprintf("Set Preset %s", preset))
 
+	before := ackTracker.beforePendingBoost(deviceID)
 	stateMutex.Lock()
 	if existing, ok := stateCache[deviceID]; ok {
 		existing.PresetMode = preset
-		if modeBits == 0x03 && existing.Mode != "boost" {
-			existing.ModeBeforeBoost, existing.SetpointBeforeBoost = existing.Mode, existing.Temperature
+		if modeBits == 0x03 {
+			rememberBeforeBoost(deviceID, existing, before)
 		}
 		if targetTemp > 0 && modeBits != 0x03 {
 			existing.Temperature = targetTemp
@@ -1660,6 +1660,7 @@ func handleMQTTPresetCommand(client mqtt.Client, msg mqtt.Message) {
 		pub := *existing
 		stateMutex.Unlock()
 		publishState(deviceID, &pub)
+		publishAttributes(deviceID)
 	} else {
 		stateMutex.Unlock()
 	}
@@ -1712,23 +1713,6 @@ func buildTimePayload() []byte {
 	compressedTwo := sec | ((month & 0x03) << 6)
 
 	return []byte{year, day, hour, compressedOne, compressedTwo}
-}
-
-// getModeFromCache retrieves the current mode bits for a device from state cache.
-// Returns 0x01 (Manual) as default if device state is not cached.
-func getModeFromCache(srcAddr string) byte {
-	stateMutex.RLock()
-	defer stateMutex.RUnlock()
-
-	existing, ok := stateCache[srcAddr]
-	if !ok {
-		slog.Warn("No cached state, defaulting to Manual mode", "src", srcAddr)
-		return 0x01
-	}
-
-	modeBits := modeStringToBits(existing.Mode)
-	return modeBits
-
 }
 
 // modeStringToBits converts a mode string to MAX! protocol mode bits
