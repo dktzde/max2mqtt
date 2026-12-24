@@ -11,6 +11,10 @@ import (
 // (auto: until the next switch point, manual: for good). The device takes "auto + setpoint"
 // directly out of a boost. A boost that runs out on the device keeps a setpoint set in auto mode
 // before it by itself; only a boost ended by a command needs it sent again (overrideBeforeBoost).
+//
+// All this only applies with the option keep_mode_after_boost. Without it (default) everything
+// works as up to 1.10.0: a setpoint sent during a boost switches to manual mode, preset none
+// returns from auto mode to the week program.
 
 // timeNow is replaced in tests
 var timeNow = time.Now
@@ -27,9 +31,10 @@ type beforeBoost struct {
 }
 
 // rememberBeforeBoost stores what applies after the boost that starts now; a renewed boost keeps
-// the values from before the first one. The caller holds stateMutex.
+// the values from before the first one. Without keep_mode_after_boost only the state cache counts,
+// not a pending command. The caller holds stateMutex.
 func rememberBeforeBoost(deviceID string, d *MaxDeviceData, b beforeBoost) {
-	if b.Mode == "" {
+	if b.Mode == "" || !config.KeepModeAfterBoost {
 		if d.Mode == "boost" {
 			return
 		}
@@ -50,8 +55,17 @@ func overrideUntil(deviceID, mode string, temp float64, at time.Time) int64 {
 // setpointModeBits returns the mode a new setpoint is sent with: auto and manual stay, a boost
 // returns to the mode from before it (not known: auto), vacation becomes manual. A command the
 // device has not acknowledged yet counts as done, so "heat" and a setpoint sent right after it
-// stay manual.
+// stay manual. Without keep_mode_after_boost a boost becomes manual like vacation, and only the
+// state cache counts.
 func setpointModeBits(deviceID string) byte {
+	if !config.KeepModeAfterBoost {
+		stateMutex.RLock()
+		defer stateMutex.RUnlock()
+		if d, ok := stateCache[deviceID]; ok && modeStringToBits(d.Mode) == 0x00 {
+			return 0x00
+		}
+		return 0x01
+	}
 	// Hold both locks (same order as in ApplySetpointAck), so an Ack cannot move the mode from the
 	// pending command to the cache between the two lookups
 	var pending *PendingSetpoint
@@ -121,7 +135,7 @@ func overrideBeforeBoost(deviceID string) float64 {
 	stateMutex.RLock()
 	defer stateMutex.RUnlock()
 	d, ok := stateCache[deviceID]
-	if !ok || d.ModeBeforeBoost != "auto" || timeNow().Unix() >= d.OverrideUntil {
+	if !ok || !config.KeepModeAfterBoost || d.ModeBeforeBoost != "auto" || timeNow().Unix() >= d.OverrideUntil {
 		return 0
 	}
 	return d.SetpointBeforeBoost

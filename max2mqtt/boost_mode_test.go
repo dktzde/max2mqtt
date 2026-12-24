@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+// The tests in this file run with keep_mode_after_boost, see boost_default_test.go for the default
+
 const boostDev = "0A1B2C"
 
 // boostStatus is a status telegram (0x60): mode 0 auto, 1 manual, 3 boost; setpoint in °C
@@ -54,6 +56,7 @@ func send(topic, payload string) {
 // setup: Wednesday, 20 °C until 07:00, 14 °C until 17:30, 19.5 °C until 24:00
 func boostSetup(t *testing.T, mode byte, setpoint float64) {
 	resetTestState()
+	config.KeepModeAfterBoost = true
 	setProgramme(boostDev, map[int][]ProgrammeSlot{4: {{20, "07:00"}, {14, "17:30"}, {19.5, "24:00"}}}, false)
 	updateDeviceState(boostDev, boostStatus(mode, setpoint))
 	drainTX()
@@ -126,6 +129,7 @@ func TestBoostPendingThenSetpoint(t *testing.T) {
 
 func TestSetpointWithoutKnownModeBeforeBoost(t *testing.T) {
 	resetTestState()
+	config.KeepModeAfterBoost = true
 	updateDeviceState(boostDev, boostStatus(3, 14)) // first heard in a boost
 	send("set", "15.5")
 	expectTX(t, "unknown", "1f")
@@ -162,6 +166,7 @@ func TestModeBeforeBoostSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	resetTestState()
+	config.KeepModeAfterBoost = true
 	loadDeviceData()
 	updateDeviceState(boostDev, boostStatus(3, 14))
 	send("set", "15.5")
@@ -208,6 +213,7 @@ func TestPresetNoneRestoresOverride(t *testing.T) {
 
 func TestPresetNoneWithoutWeekProfile(t *testing.T) {
 	resetTestState()
+	config.KeepModeAfterBoost = true
 	updateDeviceState(boostDev, boostStatus(0, 9))
 	updateDeviceState(boostDev, boostStatus(3, 9))
 	send("preset/set", "none")
@@ -330,6 +336,7 @@ func TestRollbackKeepsOverrideForgotten(t *testing.T) {
 // "heat" and boost for a device not heard yet, then the short Ack of the boost: manual stays
 func TestBoostAckForUnknownDevice(t *testing.T) {
 	resetTestState()
+	config.KeepModeAfterBoost = true
 	initAckTracker()
 	send("mode/set", "heat")
 	send("mode/set", "boost")
@@ -386,6 +393,7 @@ func TestUnacknowledgedWeekProfileAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		resetTestState()
+		config.KeepModeAfterBoost = true
 		forgetStatus()
 		loadDeviceData()
 	}
