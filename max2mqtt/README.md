@@ -79,10 +79,11 @@ For a network CUL the log shows `Opened CUL TCP connection`; `baud_rate` is only
 | `tx_check_period` | `1m` | wait for confirmation before resending a setpoint |
 | `accept_unknown_devices` | `false` | also create devices not paired with this gateway |
 | `keep_mode_after_boost` | `false` | a setpoint during a boost keeps the mode from before it instead of switching to manual (see Documentation) |
+| `auto_pairing` | `off` | `known`: devices the bridge knows pair without the pairing window; `all`: new devices too. Both send the stored week profile after pairing |
 
 ## Pairing and linking
 
-- **Pair:** put the device in pairing mode (hold boost), then press the **Pairing** button of the bridge device (or publish `on` to `max/bridge/pair`). Open for 60 s.
+- **Pair:** put the device in pairing mode (hold boost), then press the **Pairing** button of the bridge device (or publish `on` to `max/bridge/pair`). Open for 60 s. With the option `auto_pairing` (`known` or `all`) the second step is not needed.
 - **If pairing fails** (the display shows `F4`): open the 60 s window again and retry. As a last resort, factory-reset the thermostat first (this deletes its settings and week profile); mine needed it.
 - **After pairing, send a week profile once.** MAX! devices cannot be asked for their week profile, so a thermostat has no `programme` attribute until the bridge has sent or imported one, and cards that edit it have nothing to show. This replaces the week profile in the thermostat. Example, 17 °C all week (normally one radio message):
   topic `max/<id>/programme/set`, payload `{"monday":[{"temp":17,"until":"24:00"}],"tuesday":[{"temp":17,"until":"24:00"}],"wednesday":[{"temp":17,"until":"24:00"}],"thursday":[{"temp":17,"until":"24:00"}],"friday":[{"temp":17,"until":"24:00"}],"saturday":[{"temp":17,"until":"24:00"}],"sunday":[{"temp":17,"until":"24:00"}]}`

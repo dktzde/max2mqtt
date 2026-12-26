@@ -54,6 +54,7 @@ Who made what, newest first. Full list with dates: [CHANGELOG](max2mqtt/CHANGELO
 
 **This fork, [dktzde/max2mqtt](https://github.com/dktzde/max2mqtt)** (since 2026-10-24):
 
+- **v1.12.0** (2026-12-26) — New option `auto_pairing` (default off): known or all devices pair without the pairing window, the stored week profile is sent again after pairing
 - **v1.11.1** (2026-12-23) — New option `keep_mode_after_boost` (default off): a setpoint during a boost keeps auto or manual mode, preset `none` keeps a changed setpoint, attribute `mode_before_boost`. In v1.11.0 this was always on
 - **v1.10.0** (2026-12-14) — Eco push button as event entity (comfort/eco), battery and RF error
 - **v1.9.2** (2026-11-18) — Display Mode only for wall thermostats
