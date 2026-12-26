@@ -1,0 +1,55 @@
+# Dark, dense theme for the MAX! thermostats dashboard: grey = normal, colour only for deviations.
+
+max_dark:
+  # Basic colours
+  primary-background-color: "#15181c"
+  secondary-background-color: "#1d2126"
+  card-background-color: "#1d2126"
+  ha-card-background: "#1d2126"
+  primary-text-color: "#d5d9de"
+  secondary-text-color: "#8a929b"
+  disabled-text-color: "#5b626a"
+  divider-color: "#2c3238"
+  primary-color: "#5b9bd5"
+  accent-color: "#e0a030"
+  state-icon-color: "#8a929b"
+  paper-item-icon-color: "#8a929b"
+  app-header-background-color: "#101316"
+  app-header-text-color: "#d5d9de"
+  # Cards: flat, thin border
+  ha-card-border-radius: "4px"
+  ha-card-box-shadow: "none"
+  ha-card-border-width: "1px"
+  ha-card-border-color: "#2c3238"
+  # Inputs and selects (readable in light mode too)
+  input-fill-color: "#252a30"
+  input-ink-color: "#d5d9de"
+  input-label-ink-color: "#8a929b"
+  input-idle-line-color: "#3a4148"
+  input-hover-line-color: "#8a929b"
+  input-dropdown-icon-color: "#8a929b"
+  mdc-text-field-fill-color: "#252a30"
+  mdc-text-field-ink-color: "#d5d9de"
+  mdc-text-field-label-ink-color: "#8a929b"
+  mdc-select-fill-color: "#252a30"
+  mdc-select-ink-color: "#d5d9de"
+  mdc-select-label-ink-color: "#8a929b"
+  mdc-select-dropdown-icon-color: "#8a929b"
+  mdc-theme-surface: "#252a30"
+  mdc-theme-text-primary-on-background: "#d5d9de"
+  # Inputs since Home Assistant 2026.x
+  ha-color-form-background: "#252a30"
+  ha-color-form-background-hover: "#2c3238"
+  ha-color-form-background-disabled: "#1d2126"
+  # Bubble Card popups
+  bubble-pop-up-background-color: "#1d2126"
+  bubble-pop-up-border-radius: "6px"
+  bubble-border-radius: "4px"
+  bubble-main-background-color: "#252a30"
+  # card-mod (optional): fixed-width digits, denser lists
+  card-mod-theme: max_dark
+  card-mod-card: |
+    ha-card { font-variant-numeric: tabular-nums; }
+    ha-card.type-entities #states > * { margin: 2px 0 !important; }
+    ha-card.type-entities .card-content { padding-top: 4px; padding-bottom: 8px; }
+    ha-card.type-markdown ha-markdown { font-size: 13px; }
