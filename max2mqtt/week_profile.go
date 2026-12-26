@@ -202,15 +202,44 @@ func dayGroupsAllowed(deviceID string) bool {
 	return !noDayGroups[deviceID]
 }
 
-// sendDaySlots sends one day
-func sendDaySlots(deviceID string, day int, slots []ProgrammeSlot) {
-	sendProfileTelegrams(deviceID, day, weekDays[day], []int{day}, slots)
+// sendDays sends the given days, as day groups where possible. keep: see sendProfileTelegrams.
+func sendDays(deviceID string, toSend []int, days map[int][]ProgrammeSlot, keep bool) {
+	groups, single := groupDays(deviceID, toSend, days)
+	for _, g := range groups {
+		sendProfileTelegrams(deviceID, g.index, g.name, g.days, days[g.days[0]], keep)
+	}
+	for _, day := range single {
+		sendProfileTelegrams(deviceID, day, weekDays[day], []int{day}, days[day], keep)
+	}
+}
+
+// resendProgramme sends the whole stored week profile again, also unchanged days: a device that was
+// reset has its factory profile. Days without an Ack stay stored, so the next pairing sends them again.
+func resendProgramme(deviceID string) {
+	days := map[int][]ProgrammeSlot{}
+	var toSend []int
+	programmeMu.Lock()
+	for day, name := range weekDays {
+		if slots, ok := programmes[deviceID][name]; ok {
+			days[day] = append([]ProgrammeSlot(nil), slots...)
+			toSend = append(toSend, day)
+			delete(programmeUnsure[deviceID], name)
+		}
+	}
+	programmeMu.Unlock()
+	if len(toSend) == 0 {
+		slog.Info("No stored week profile to send after pairing", "device", deviceID)
+		return
+	}
+	slog.Info("Sending the stored week profile after pairing", "device", deviceID, "days", len(toSend))
+	sendDays(deviceID, toSend, days, true)
 }
 
 // sendProfileTelegrams sends the points of one day or day group: control points 1-7 in part 0,
 // points 8-13 in part 1 only when there are more than 7 (as FHEM does), which saves airtime and
 // duty cycle. The days count as acknowledged once the device acknowledged every part.
-func sendProfileTelegrams(deviceID string, index int, name string, days []int, slots []ProgrammeSlot) {
+// Without an Ack the days are forgotten, or with keep stay stored and count as not acknowledged.
+func sendProfileTelegrams(deviceID string, index int, name string, days []int, slots []ProgrammeSlot, keep bool) {
 	if b, err := hex.DecodeString(deviceID); err != nil || len(b) != 3 {
 		slog.Error("Week profile not sent: invalid device address", "device", deviceID)
 		return
@@ -241,7 +270,7 @@ func sendProfileTelegrams(deviceID string, index int, name string, days []int, s
 		mu.Unlock()
 		if first {
 			setProgrammeStatus(deviceID, days, statusNotAcknowledged, gen)
-			weekProfileDaysUnacked(deviceID, name, days, index >= len(weekDays))
+			weekProfileDaysUnacked(deviceID, name, days, index >= len(weekDays), keep)
 		}
 	}
 	sendBulkCommand(deviceID, 0x10, append([]byte{byte(index)}, data[:14]...), fmt.Sprintf("WeekProfile %s part0", name), acked, unacked)
@@ -366,15 +395,23 @@ func weekProfileUnackedID(deviceID string) string {
 // that day counts as unknown and the next programme/set sends it again instead of skipping it as
 // unchanged, and tells Home Assistant.
 func weekProfileDayUnacked(deviceID string, day int) {
-	weekProfileDaysUnacked(deviceID, weekDays[day], []int{day}, false)
+	weekProfileDaysUnacked(deviceID, weekDays[day], []int{day}, false, false)
 }
 
 // weekProfileDaysUnacked does the same for the days of one telegram (a day or a day group). After
-// an unacknowledged group telegram the device gets single days from then on.
-func weekProfileDaysUnacked(deviceID, name string, days []int, group bool) {
+// an unacknowledged group telegram the device gets single days from then on. With keep (profile sent
+// again after pairing) the days stay stored: the next programme/set or pairing sends them again.
+func weekProfileDaysUnacked(deviceID, name string, days []int, group, keep bool) {
 	programmeMu.Lock()
 	for _, d := range days {
-		delete(programmes[deviceID], weekDays[d])
+		if !keep {
+			delete(programmes[deviceID], weekDays[d])
+			continue
+		}
+		if programmeUnsure[deviceID] == nil {
+			programmeUnsure[deviceID] = map[string]bool{}
+		}
+		programmeUnsure[deviceID][weekDays[d]] = true
 	}
 	programmeMu.Unlock()
 	if group {
@@ -383,12 +420,16 @@ func weekProfileDaysUnacked(deviceID, name string, days []int, group bool) {
 		noDayGroupsMu.Unlock()
 	}
 	publishProgramme(deviceID)
-	slog.Error("Week profile not acknowledged by the device; the days are now unknown, send them again", "device", deviceID, "days", name, "day_group", group)
+	logText, hint := "the days are now unknown, send them again", "These days are now unknown to the bridge; send them again"
+	if keep {
+		logText, hint = "the device may have other points, send them again", "The bridge keeps these days, but the device may have others; send them again"
+	}
+	slog.Error("Week profile not acknowledged by the device; "+logText, "device", deviceID, "days", name, "day_group", group)
 	tries := bulkMaxTries
 	notifyDevice(weekProfileUnackedID(deviceID), deviceID, func(devName, label string) (string, string) {
 		return withDeviceName("MAX! week profile not acknowledged", devName),
-			fmt.Sprintf("MAX! device %s did not acknowledge the week profile for %s after %d tries. These days are now unknown to the bridge; send them again (max/%s/programme/set).",
-				label, name, tries, deviceID)
+			fmt.Sprintf("MAX! device %s did not acknowledge the week profile for %s after %d tries. %s (max/%s/programme/set).",
+				label, name, tries, hint, deviceID)
 	})
 }
 
@@ -424,13 +465,7 @@ func setProgramme(deviceID string, days map[int][]ProgrammeSlot, send bool) {
 		forgetOverride(deviceID)
 	}
 
-	groups, single := groupDays(deviceID, toSend, days)
-	for _, g := range groups {
-		sendProfileTelegrams(deviceID, g.index, g.name, g.days, days[g.days[0]])
-	}
-	for _, day := range single {
-		sendDaySlots(deviceID, day, days[day])
-	}
+	sendDays(deviceID, toSend, days, false)
 	if !send {
 		slog.Info("Imported week profile (not sent)", "device", deviceID, "days", len(days))
 	}

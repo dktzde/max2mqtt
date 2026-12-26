@@ -47,6 +47,7 @@ There is no `STATUS.md`: the maintainer keeps the device state and the next step
 - `max2mqtt/availability.go`, `duty_cycle.go`, `attributes.go`, `persist.go`: bridge status, credit sensors, Cube style attributes, `/data/devices.json`
 - `max2mqtt/device_config.go`, `config_input.go`: config entities, known flags, `config/import` and `config/set`
 - `max2mqtt/week_profile.go`: week profile (per-day text entities, Cube `programme` format)
+- `max2mqtt/auto_pairing.go`: answer to PairPing (window, option `auto_pairing`), week profile after pairing
 - `max2mqtt/shutter_contact.go`, `push_button.go`, `vacation.go`: shutter contacts, eco push buttons, vacation mode
 - `max2mqtt/*_test.go`: unit tests (`go test ./...` in `max2mqtt/`)
 - `README.md`, `max2mqtt/README.md`, `max2mqtt/DOCS.md`: repository page, app overview, Documentation tab

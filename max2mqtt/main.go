@@ -39,6 +39,9 @@ type Config struct {
 	// KeepModeAfterBoost: a setpoint sent during a boost returns to the mode from before it instead
 	// of manual, and preset none restores a setpoint set in auto mode before the boost
 	KeepModeAfterBoost bool `json:"keep_mode_after_boost"`
+	// AutoPairing answers devices that look for a gateway without an open pairing window:
+	// off, known or all (see auto_pairing.go)
+	AutoPairing string `json:"auto_pairing"`
 }
 
 // Global state
@@ -128,6 +131,7 @@ func loadConfig() {
 		MaxCulQueue:         5,
 		TxCheckPeriod:       "1m",
 		WeekProfileReserve:  20,
+		AutoPairing:         autoPairingOff,
 	}
 
 	// Try loading from options.json (Standard HA Add-on location)
@@ -135,6 +139,7 @@ func loadConfig() {
 
 	// Override with Env Vars (Standard Docker pattern)
 	loadEnvOverrides()
+	checkAutoPairing()
 }
 
 // loadConfigFromFile loads config from HA Add-on options.json if present
@@ -166,6 +171,7 @@ func loadEnvOverrides() {
 	loadEnvString("LOG_LEVEL", &config.LogLevel)
 	loadEnvInt("BAUD_RATE", &config.BaudRate)
 	loadEnvBool("KEEP_MODE_AFTER_BOOST", &config.KeepModeAfterBoost)
+	loadEnvString("AUTO_PAIRING", &config.AutoPairing)
 }
 
 func loadEnvBool(key string, target *bool) {
@@ -476,14 +482,9 @@ func handleSerialMessage(raw string) {
 		"raw", pkt.Raw,
 	)
 
-	// Check if this is a PairPing (Type 0x00) and we are in pairing mode
+	// PairPing (Type 0x00): a device looks for a gateway
 	if pkt.Type == 0x00 {
-		if time.Now().Before(pairingUntil) {
-			slog.Info("Received PairPing from while in pairing mode. Sending PairPong...", "src", pkt.SrcAddr)
-			sendPairPong(pkt.SrcAddr)
-		} else {
-			slog.Debug("Received PairPing but pairing mode is not active.", "src", pkt.SrcAddr)
-		}
+		handlePairPing(pkt)
 		return
 	}
 
@@ -542,6 +543,9 @@ func handleSerialMessage(raw string) {
 	// The TX manager waits for this Ack before it sends the next week profile telegram
 	if pkt.Type == 0x02 && txMgr != nil && pkt.DstAddr == gatewayAddrHex() {
 		txMgr.AckReceived(pkt.SrcAddr, pkt.MsgCount)
+	}
+	if pkt.Type == 0x02 && pkt.DstAddr == gatewayAddrHex() {
+		pairingAcked(pkt.SrcAddr, pkt.MsgCount)
 	}
 
 	// An Ack to the gateway confirms the pending config / setpoint TX it answers (matched by the
@@ -1340,7 +1344,9 @@ func queueCommand(dstAddr string, typeByte byte, payload []byte, description str
 	}
 }
 
-func sendPairPong(targetAddr string) {
+// sendPairPong accepts a device that sent a PairPing. It returns the message counter, which the device
+// repeats in its Ack, and whether the telegram went out.
+func sendPairPong(targetAddr string) (int, bool) {
 	// PairPong: Type 0x01
 	// To send via CUL: "Zs" + HexString
 	cnt := nextMsgCounter()
@@ -1373,12 +1379,11 @@ func sendPairPong(targetAddr string) {
 		slog.Info("Sent PairPong", "target", targetAddr, "cnt", cnt)
 		// Schedule time sync for newly paired device (direct, not broadcast)
 		slog.Info("Scheduling time sync for newly paired device", "target", targetAddr)
-		go func() {
-			time.Sleep(2 * time.Second)
-			sendTimeToDevice(targetAddr)
-		}()
+		runAfter(pairTimeSyncDelay, func() { sendTimeToDevice(targetAddr) })
+		return cnt, true
 	default:
 		slog.Error("Serial write queue full")
+		return cnt, false
 	}
 }
 

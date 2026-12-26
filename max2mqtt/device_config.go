@@ -146,6 +146,21 @@ func updateDeviceGroupID(deviceAddr string, group int) {
 	}
 }
 
+// clearDeviceGroupID forgets the group of a device that lost it in a factory reset
+func clearDeviceGroupID(deviceAddr string) {
+	configMutex.Lock()
+	cfg, ok := deviceConfigCache[deviceAddr]
+	changed := ok && cfg.GroupID != 0
+	if changed {
+		cfg.GroupID = 0
+	}
+	configMutex.Unlock()
+	if changed {
+		slog.Info("Device was reset, group ID cleared", "device", deviceAddr)
+		publishDeviceConfig(deviceAddr)
+	}
+}
+
 // getDeviceGroupID returns the group of a known device, 0 otherwise. It does not create a config:
 // answering a time request of a foreign device must not make it a known device (see deviceAccepted).
 func getDeviceGroupID(deviceAddr string) int {
