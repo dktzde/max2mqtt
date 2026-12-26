@@ -273,12 +273,19 @@ func discoveryDeviceInfo(srcAddr string) map[string]string {
 		model = "MAX! Eco Switch"
 	}
 	configMutex.RUnlock()
-	return map[string]string{
+	info := map[string]string{
 		"identifiers":  "max_" + srcAddr,
 		"manufacturer": "eQ-3",
 		"model":        model,
 		"name":         "MAX! " + srcAddr,
 	}
+	if id, ok := deviceIdentity(srcAddr); ok {
+		info["sw_version"] = id.Firmware
+		if id.Serial != "" {
+			info["serial_number"] = id.Serial
+		}
+	}
+	return info
 }
 
 func publishConfigEntities(srcAddr string) {

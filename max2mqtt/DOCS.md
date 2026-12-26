@@ -410,11 +410,15 @@ A device that looks for a gateway is normally answered only while the pairing wi
 | `known` | devices the bridge already knows (e.g. a thermostat after a factory reset) and devices that ask for this gateway |
 | `all` | as `known`, plus every new device that is not looking for another gateway |
 
-With `all`, a neighbour's MAX! device is paired too if it is in pairing mode within range. A device that asks for another gateway needs a factory reset first. Window contacts and push buttons are known only after the bridge heard them since its start.
+With `all`, a neighbour's MAX! device is paired too if it is in pairing mode within range. A device that asks for another gateway needs a factory reset first.
 
 With `known` and `all` the bridge also sends the stored [week profile](#week-profile-0x10) as soon as the device acknowledged the pairing (also when it was paired with the window open). A factory reset deletes the device's other settings too: Home Assistant still shows the last known temperatures and valve settings, so send them again, link window contacts and wall thermostats again, set the group ID if you use one, and select `auto`. The log shows "Device paired" and "Sending the stored week profile after pairing"; the attribute `programme_status` shows whether the days were acknowledged.
 
 Standalone Docker: environment variable `AUTO_PAIRING=known`.
+
+### Firmware and serial number
+
+A device sends its firmware version and serial number only when it looks for a gateway, and cannot be asked for them. The bridge keeps them from then on and shows them on the Home Assistant device page and, for thermostats, as the climate attributes `firmware` and `serial`. For a device that is already paired: start pairing on it once (thermostat: hold boost). This works with every value of `auto_pairing`; the device page follows with the next status message of the device.
 
 ### Unknown devices (`accept_unknown_devices`)
 

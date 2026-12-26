@@ -29,6 +29,8 @@ type persistedDevice struct {
 	Programme     Programme      `json:"programme,omitempty"`
 	// ProgrammeUnsure: days of Programme the device has not acknowledged (see programmeUnsure)
 	ProgrammeUnsure map[string]bool `json:"programme_unsure,omitempty"`
+	// Identity: firmware and serial number from the last PairPing
+	Identity *DeviceIdentity `json:"identity,omitempty"`
 }
 
 var lastSaved []byte
@@ -81,6 +83,12 @@ func snapshotDeviceData() map[string]*persistedDevice {
 		get(id).Programme, get(id).ProgrammeUnsure = p, unsure
 	}
 	programmeMu.Unlock()
+	identityMu.Lock()
+	for id, v := range identities {
+		c := v
+		get(id).Identity = &c
+	}
+	identityMu.Unlock()
 	return out
 }
 
@@ -149,6 +157,11 @@ func loadDeviceData() {
 			valveMutex.Lock()
 			valveConfigCache[id] = d.Valve
 			valveMutex.Unlock()
+		}
+		if d.Identity != nil {
+			identityMu.Lock()
+			identities[id] = *d.Identity
+			identityMu.Unlock()
 		}
 		if len(d.Programme) > 0 {
 			programmeMu.Lock()

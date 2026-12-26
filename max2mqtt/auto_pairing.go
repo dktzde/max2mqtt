@@ -82,6 +82,7 @@ func autoPairingAccepts(pkt *MaxPacket) bool {
 
 // handlePairPing answers a device that looks for a gateway, or logs why not
 func handlePairPing(pkt *MaxPacket) {
+	defer rememberIdentity(pkt) // after the answer, which makes a new device known
 	windowOpen := time.Now().Before(pairingUntil)
 	switch {
 	case windowOpen:
