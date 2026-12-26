@@ -112,7 +112,8 @@ script:
           entity:
             domain: climate
     sequence:
-      - if: "{{ thermostat in (state_attr('sensor.max_boost_once', 'running') or {}) }}"
+      # In the phase restore the processing sends nothing more to end a boost: stop directly
+      - if: "{{ (state_attr('sensor.max_boost_once', 'running') or {}).get(thermostat, {}).get('phase') in ['new', 'running'] }}"
         then:
           - event: max_boost_store
             event_data:
@@ -167,7 +168,7 @@ script:
           preset_mode: "{{ preset }}"
       - wait_template: >-
           {%- set st = state_attr(thermostat, 'command_status') or {} -%}
-          {{ as_timestamp(st.get('at'), 0) >= sent | float(0) - 1
+          {{ as_timestamp(st.get('at'), 0) >= sent | float(0)
              and st.get('state') in ['acknowledged', 'not_acknowledged', 'not_sent']
              and preset in ((st.get('command') or '') | lower) }}
         timeout: "00:03:20"
@@ -175,7 +176,7 @@ script:
           result:
             ok: >-
               {%- set st = state_attr(thermostat, 'command_status') or {} -%}
-              {{ wait.completed and st.get('state') == 'acknowledged' and as_timestamp(st.get('at'), 0) >= sent | float(0) - 1 }}
+              {{ wait.completed and st.get('state') == 'acknowledged' and as_timestamp(st.get('at'), 0) >= sent | float(0) }}
       - stop: "Done"
         response_variable: result
 
@@ -237,13 +238,16 @@ script:
                 data: "{{ payload }}"
             - wait_template: >-
                 {%- set st = (state_attr(thermostat, 'config_status') or {}).get('valve', {}) -%}
-                {{ as_timestamp(st.get('at'), 0) >= sent | float(0) - 1 and st.get('state') in ['acknowledged', 'not_acknowledged', 'not_sent'] }}
+                {{ as_timestamp(st.get('at'), 0) >= sent | float(0) and st.get('state') in ['acknowledged', 'not_acknowledged', 'not_sent'] }}
               timeout: "00:03:20"
             - variables:
                 result:
                   ok: >-
                     {%- set st = (state_attr(thermostat, 'config_status') or {}).get('valve', {}) -%}
-                    {{ st.get('state') == 'acknowledged' and as_timestamp(st.get('at'), 0) >= sent | float(0) - 1 }}
+                    {#- the expert popup may write the same group at the same time: the values must be ours, too -#}
+                    {{ st.get('state') == 'acknowledged' and as_timestamp(st.get('at'), 0) >= sent | float(0)
+                       and state_attr(thermostat, 'boost_duration') | int(-1) == payload.boost_duration
+                       and state_attr(thermostat, 'boost_value') | int(-1) == payload.boost_valve_position }}
           until: "{{ result.ok | bool(false) or repeat.index >= 2 }}"
       - stop: "Done"
         response_variable: result
@@ -289,6 +293,7 @@ script:
                     # Stopped or other values chosen in the meantime? Then do not send a boost with the old values
                     - variables:
                         y: "{{ (state_attr('sensor.max_boost_once', 'running') or {}).get(th, {}) }}"
+                        cancelled: "{{ cancelled or states(th) in ['off', 'unavailable', 'unknown'] }}"   # switched off or vacation while writing
                     - if: "{{ config_ok and not cancelled and y.get('id') == x.id and not y.get('stop') }}"
                       then:
                         - action: script.max_boost_send_preset
@@ -341,6 +346,7 @@ script:
                                     id: "{{ x.id }}"
                                     changes: >-
                                       {{ {'phase': 'restore', 'tried': 0} if r_end.ok | default(false) | bool(false) else {'tried': now().timestamp()} }}
+                                    error: "{{ '' if r_end.ok | default(false) | bool(false) else 'Stop not confirmed' }}"
                         # ── Renew if the thermostat would otherwise stop before the end ──
                         - conditions: "{{ time_now - x.sent >= renew_min * 60 and x.end > x.sent + x.device * 60 + 30 }}"
                           sequence:
@@ -349,14 +355,13 @@ script:
                                 thermostat: "{{ th }}"
                                 preset: boost
                               response_variable: r_renew
-                            - if: "{{ r_renew.ok | default(false) | bool(false) }}"
-                              then:
-                                - event: max_boost_store
-                                  event_data:
-                                    action: set
-                                    thermostat: "{{ th }}"
-                                    id: "{{ x.id }}"
-                                    changes: "{{ {'sent': now().timestamp()} }}"
+                            - event: max_boost_store
+                              event_data:
+                                action: set
+                                thermostat: "{{ th }}"
+                                id: "{{ x.id }}"
+                                changes: "{{ {'sent': now().timestamp()} if r_renew.ok | default(false) | bool(false) else {} }}"
+                                error: "{{ '' if r_renew.ok | default(false) | bool(false) else 'Renewal not confirmed' }}"
             - delay:
                 milliseconds: 500
             # ── Restore the normal boost values as soon as no boost is running ──
@@ -388,6 +393,10 @@ script:
                     thermostat: "{{ th }}"
                     id: "{{ x.id }}"
                     changes: "{{ {'tried': now().timestamp()} }}"
+                    # restored: keep the error of a failed start, clear only an earlier restore error
+                    error: >-
+                      {%- set last = (state_attr('sensor.max_boost_once', 'error') or {}).get(th, {}).get('text', '') -%}
+                      {{ 'Normal boost values not restored' if not restored else '' if last == 'Normal boost values not restored' else last }}
 
 # Runs the processing: at once after start/stop, else every minute while something is stored.
 automation:
@@ -437,8 +446,9 @@ template:
           {%- if not fits -%}{%- set ns.w = dict(ns.w, **{th: old[th]}) -%}
           {%- elif d.action == 'set' -%}{%- set ns.w = dict(ns.w, **{th: dict(old[th], **d.changes)}) -%}
           {%- endif -%}
-          {%- if fits and d.get('error') -%}
-            {%- set ns.f = dict(ns.f, **{th: {'text': d.error | string, 'time': now().timestamp()}}) -%}
+          {%- if fits and 'error' in d and d.error != ns.f.get(th, {}).get('text') -%}{#- empty = clear, same text = keep the time -#}
+            {%- set ns.f = dict(ns.f.items() | rejectattr(0, 'eq', th)) -%}
+            {%- if d.error -%}{%- set ns.f = dict(ns.f, **{th: {'text': d.error | string, 'time': now().timestamp()}}) -%}{%- endif -%}
           {%- endif -%}
         {%- endif -%}
         {{ {'w': ns.w, 'f': ns.f} }}
