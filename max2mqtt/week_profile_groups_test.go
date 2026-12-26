@@ -89,7 +89,7 @@ func TestUnackedDayGroupFallsBackToSingleDays(t *testing.T) {
 	setProgramme(dev, weekend, false)
 
 	// The device did not acknowledge the Saturday/Sunday telegram
-	weekProfileDaysUnacked(dev, "saturday-sunday", []int{0, 1}, true, false)
+	weekProfileDaysUnacked(dev, "saturday-sunday", []int{0, 1}, nil, true, false)
 	setProgramme(dev, weekend, true)
 	var days []string
 	for _, c := range queuedTX() {

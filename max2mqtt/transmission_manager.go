@@ -200,7 +200,7 @@ func (t *TransmissionManager) EnqueueBulk(devicedID, payload, description string
 
 // EnqueueBulkAcked adds a bulk command whose Ack (message counter cnt) is awaited before the
 // next telegram goes out; onAcked is called after the device's Ack, onUnacked when no Ack came
-// after bulkMaxTries tries. Both may be nil.
+// after bulkMaxTries tries or the queue was full. Both may be nil.
 func (t *TransmissionManager) EnqueueBulkAcked(devicedID, payload, description string, cnt int, onAcked, onUnacked func()) {
 	var unacked func(commandFailure)
 	if onUnacked != nil {
@@ -215,6 +215,7 @@ func (t *TransmissionManager) EnqueueBulkAcked(devicedID, payload, description s
 		Cnt:         cnt,
 		OnAcked:     onAcked,
 		OnUnacked:   unacked,
+		OnDropped:   unacked,
 	})
 }
 

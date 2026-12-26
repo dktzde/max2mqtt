@@ -84,7 +84,7 @@ func TestWeekProfileNotificationNamesTheDevice(t *testing.T) {
 	useDeviceNames(t, map[string]string{"0A1B2C": "Living room"})
 	got := captureNotifications(t)
 
-	weekProfileDaysUnacked("0A1B2C", "monday", []int{2}, false, false)
+	weekProfileDaysUnacked("0A1B2C", "monday", []int{2}, nil, false, false)
 
 	if len(*got) != 1 {
 		t.Fatalf("expected one notification, got %d", len(*got))

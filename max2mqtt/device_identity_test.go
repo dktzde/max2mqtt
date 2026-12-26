@@ -89,3 +89,23 @@ func TestContactDiscoveryRepeatedForFirmware(t *testing.T) {
 		t.Fatal("window contact does not publish its discovery again")
 	}
 }
+
+// Paired, but nothing heard since: still a known device after a restart
+func TestPairedDeviceStaysKnownAfterRestart(t *testing.T) {
+	setupPairing(t, autoPairingAll)
+	oldFile, oldSaved := deviceDataFile, lastSaved
+	deviceDataFile, lastSaved = filepath.Join(t.TempDir(), "devices.json"), nil
+	t.Cleanup(func() { deviceDataFile, lastSaved = oldFile, oldSaved })
+	pairPing(ackTestDevice, broadcastAddr)
+	if err := saveDeviceDataErr(); err != nil {
+		t.Fatal(err)
+	}
+	forgetDeviceCaches(ackTestDevice)
+	if isKnownDevice(ackTestDevice) {
+		t.Fatal("device still known without the file")
+	}
+	loadDeviceData()
+	if !isKnownDevice(ackTestDevice) {
+		t.Fatal("paired device unknown after a restart")
+	}
+}

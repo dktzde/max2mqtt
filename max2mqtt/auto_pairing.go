@@ -103,8 +103,13 @@ func handlePairPing(pkt *MaxPacket) {
 	}
 	openPairingsMu.Lock()
 	defer openPairingsMu.Unlock()
+	for id, p := range openPairings {
+		if time.Since(p.last) > pairAckTimeout {
+			delete(openPairings, id)
+		}
+	}
 	p := openPairings[pkt.SrcAddr]
-	if p == nil || time.Since(p.last) > pairAckTimeout {
+	if p == nil {
 		p = &openPairing{counters: map[int]bool{}}
 		openPairings[pkt.SrcAddr] = p
 	}

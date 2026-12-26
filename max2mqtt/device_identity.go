@@ -45,10 +45,16 @@ func deviceIdentity(deviceID string) (DeviceIdentity, bool) {
 // it: in the attributes at once, on the device page with the next discovery
 func rememberIdentity(pkt *MaxPacket) {
 	id, ok := decodeIdentity(pkt.Payload)
-	if !ok || !isKnownDevice(pkt.SrcAddr) {
+	if !ok {
 		return
 	}
+	// checked under the lock: Forget Device deletes the identity after everything that makes the
+	// device known, so it cannot come back
 	identityMu.Lock()
+	if !isKnownDevice(pkt.SrcAddr) {
+		identityMu.Unlock()
+		return
+	}
 	changed := identities[pkt.SrcAddr] != id
 	identities[pkt.SrcAddr] = id
 	identityMu.Unlock()

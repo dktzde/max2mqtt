@@ -162,6 +162,8 @@ func loadDeviceData() {
 			identityMu.Lock()
 			identities[id] = *d.Identity
 			identityMu.Unlock()
+			// a device paired just before the restart may have nothing else saved yet
+			markPaired(id)
 		}
 		if len(d.Programme) > 0 {
 			programmeMu.Lock()

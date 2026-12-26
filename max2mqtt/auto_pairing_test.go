@@ -12,6 +12,7 @@ func setupPairing(t *testing.T, option string) *[]func() {
 	t.Helper()
 	setupAckCounterTest(t)
 	resetKnownDevices(t)
+	resetIdentities(t)
 	resetProgrammeStatus(t)
 	resetDayGroups(t)
 	oldOption, oldUntil, oldRun := config.AutoPairing, pairingUntil, runAfter
@@ -213,5 +214,81 @@ func TestUnackedWeekProfileAfterPairingIsKept(t *testing.T) {
 			t.Fatal("day not marked as unsure: setting it again would be skipped")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func storedDay(id, day string) ([]ProgrammeSlot, bool) {
+	programmeMu.Lock()
+	defer programmeMu.Unlock()
+	return programmes[id][day], programmeUnsure[id][day]
+}
+
+// A transfer that fails late must not touch a day the user has set again since
+func TestFailedTransferKeepsNewerDay(t *testing.T) {
+	setupPairing(t, autoPairingKnown)
+	recordNotifications(t, time.Minute)
+	newer := []ProgrammeSlot{{Temp: 20, Until: "24:00"}}
+	for _, keep := range []bool{false, true} {
+		setProgramme(ackTestDevice, map[int][]ProgrammeSlot{2: newer}, false)
+		weekProfileDaysUnacked(ackTestDevice, "monday", []int{2}, pairTestDays[2], false, keep)
+		if slots, unsure := storedDay(ackTestDevice, "monday"); !slotsEqual(slots, newer) || unsure {
+			t.Errorf("keep %v: monday %v, unsure %v", keep, slots, unsure)
+		}
+	}
+}
+
+// The Ack of a transfer queued before Forget Device must not bring the attributes back
+func TestAckAfterForgetPublishesNothing(t *testing.T) {
+	setBulkAck(t, 2*time.Second, 1)
+	credits, sent, start := startTxTest(t, time.Minute)
+	resetProgrammeStatus(t)
+	resetDayGroups(t)
+	fc := mqttClient.(*fakeMQTT)
+	credits.Store(900)
+	setProgramme(ackTestDevice, map[int][]ProgrammeSlot{2: pairTestDays[2]}, false)
+	resendProgramme(ackTestDevice)
+	forgetDeviceCaches(ackTestDevice)
+	fc.Publish("max/"+ackTestDevice+"/attributes", 1, true, "")
+	acked := make(chan struct{})
+	txMgr.EnqueueBulkAcked(ackTestDevice, "ZsNEXT", "next", 0, nil, nil) // sent once the first is done
+	start()
+	go func() {
+		defer close(acked)
+		txMgr.AckReceived(ackTestDevice, parseCnt(t, <-sent))
+		<-sent
+	}()
+	select {
+	case <-acked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("telegrams not sent")
+	}
+	if a := fc.get("max/" + ackTestDevice + "/attributes"); a != "" || programmeStatusOf(ackTestDevice) != nil {
+		t.Fatalf("forgotten device is back: %s", a)
+	}
+}
+
+// A resend the full queue refuses must stay unsure, so setting the same days again sends them
+func TestResendWithFullQueueStaysUnsure(t *testing.T) {
+	setupPairing(t, autoPairingKnown)
+	recordNotifications(t, time.Minute)
+	txMgr = &TransmissionManager{bulkQueue: make(chan QueuedCommand)} // no reader: full
+	t.Cleanup(func() { txMgr = nil })
+	setProgramme(ackTestDevice, map[int][]ProgrammeSlot{2: pairTestDays[2]}, false)
+	resendProgramme(ackTestDevice)
+	if slots, unsure := storedDay(ackTestDevice, "monday"); len(slots) != 2 || !unsure {
+		t.Fatalf("monday %v, unsure %v; want stored and unsure", slots, unsure)
+	}
+	if st := programmeStatusOf(ackTestDevice)["monday"].State; st != statusNotAcknowledged {
+		t.Fatalf("status %q", st)
+	}
+}
+
+func TestExpiredPairingsAreDropped(t *testing.T) {
+	setupPairing(t, autoPairingAll)
+	pairPing(ackTestOther, broadcastAddr)
+	openPairings[ackTestOther].last = time.Now().Add(-2 * pairAckTimeout)
+	pairPing(ackTestDevice, broadcastAddr)
+	if len(openPairings) != 1 || openPairings[ackTestDevice] == nil {
+		t.Fatalf("open pairings %v", openPairings)
 	}
 }

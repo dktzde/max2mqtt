@@ -58,6 +58,11 @@ var (
 	// programmeUnsure holds the days loaded from the file whose transfer was not acknowledged before
 	// the restart: the device may still have the old points. Guarded by programmeMu.
 	programmeUnsure = map[string]map[string]bool{}
+
+	// programmeSendMu keeps "store or read the days" and "queue their telegrams" together, so a
+	// profile sent again after pairing cannot be queued behind a newer one from the user. The
+	// callbacks of a transfer must not take it: a full queue calls them while it is held.
+	programmeSendMu sync.Mutex
 )
 
 // dayIndex accepts "Mon", "mon", "monday", "Monday" and returns the MAX! day number
@@ -216,6 +221,8 @@ func sendDays(deviceID string, toSend []int, days map[int][]ProgrammeSlot, keep 
 // resendProgramme sends the whole stored week profile again, also unchanged days: a device that was
 // reset has its factory profile. Days without an Ack stay stored, so the next pairing sends them again.
 func resendProgramme(deviceID string) {
+	programmeSendMu.Lock()
+	defer programmeSendMu.Unlock()
 	days := map[int][]ProgrammeSlot{}
 	var toSend []int
 	programmeMu.Lock()
@@ -270,7 +277,7 @@ func sendProfileTelegrams(deviceID string, index int, name string, days []int, s
 		mu.Unlock()
 		if first {
 			setProgrammeStatus(deviceID, days, statusNotAcknowledged, gen)
-			weekProfileDaysUnacked(deviceID, name, days, index >= len(weekDays), keep)
+			weekProfileDaysUnacked(deviceID, name, days, slots, index >= len(weekDays), keep)
 		}
 	}
 	sendBulkCommand(deviceID, 0x10, append([]byte{byte(index)}, data[:14]...), fmt.Sprintf("WeekProfile %s part0", name), acked, unacked)
@@ -395,15 +402,22 @@ func weekProfileUnackedID(deviceID string) string {
 // that day counts as unknown and the next programme/set sends it again instead of skipping it as
 // unchanged, and tells Home Assistant.
 func weekProfileDayUnacked(deviceID string, day int) {
-	weekProfileDaysUnacked(deviceID, weekDays[day], []int{day}, false, false)
+	weekProfileDaysUnacked(deviceID, weekDays[day], []int{day}, nil, false, false)
 }
 
 // weekProfileDaysUnacked does the same for the days of one telegram (a day or a day group). After
 // an unacknowledged group telegram the device gets single days from then on. With keep (profile sent
 // again after pairing) the days stay stored: the next programme/set or pairing sends them again.
-func weekProfileDaysUnacked(deviceID, name string, days []int, group, keep bool) {
+// Days that have other points than the sent ones by now (set again or forgotten in the meantime) are
+// left alone; sent == nil skips this check.
+func weekProfileDaysUnacked(deviceID, name string, days []int, sent []ProgrammeSlot, group, keep bool) {
+	var affected []string
 	programmeMu.Lock()
 	for _, d := range days {
+		if sent != nil && !slotsEqual(programmes[deviceID][weekDays[d]], sent) {
+			continue
+		}
+		affected = append(affected, weekDays[d])
 		if !keep {
 			delete(programmes[deviceID], weekDays[d])
 			continue
@@ -418,6 +432,13 @@ func weekProfileDaysUnacked(deviceID, name string, days []int, group, keep bool)
 		noDayGroupsMu.Lock()
 		noDayGroups[deviceID] = true
 		noDayGroupsMu.Unlock()
+	}
+	if len(affected) == 0 {
+		slog.Info("Week profile transfer without an Ack, but the days were changed since", "device", deviceID, "days", name)
+		return
+	}
+	if len(affected) < len(days) {
+		name = strings.Join(affected, ", ")
 	}
 	publishProgramme(deviceID)
 	logText, hint := "the days are now unknown, send them again", "These days are now unknown to the bridge; send them again"
@@ -436,6 +457,8 @@ func weekProfileDaysUnacked(deviceID, name string, days []int, group, keep bool)
 // setProgramme stores the given days and, if send is set, sends the days that changed
 func setProgramme(deviceID string, days map[int][]ProgrammeSlot, send bool) {
 	deviceID = strings.ToUpper(deviceID)
+	programmeSendMu.Lock()
+	defer programmeSendMu.Unlock()
 	programmeMu.Lock()
 	prog := programmes[deviceID]
 	if prog == nil {
