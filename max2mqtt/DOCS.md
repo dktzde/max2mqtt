@@ -400,6 +400,26 @@ Keep `info` for normal operation; debug is verbose.
 
 Default `false`: a setpoint sent during a boost switches to manual mode, as in versions up to 1.10.0. `true`: the thermostat keeps auto or manual mode from before the boost, see [Climate presets](#climate-presets). Standalone Docker: environment variable `KEEP_MODE_AFTER_BOOST=true`.
 
+### Automatic pairing (`auto_pairing`)
+
+A device that looks for a gateway is normally answered only while the pairing window is open (`max/bridge/pair`, 60 s).
+
+| Value | Answered without the window |
+|---|---|
+| `off` (default) | nothing |
+| `known` | devices the bridge already knows (e.g. a thermostat after a factory reset) and devices that ask for this gateway |
+| `all` | as `known`, plus every new device that is not looking for another gateway |
+
+With `all`, a neighbour's MAX! device is paired too if it is in pairing mode within range. A device that asks for another gateway needs a factory reset first.
+
+With `known` and `all` the bridge also sends the stored [week profile](#week-profile-0x10) as soon as the device acknowledged the pairing (also when it was paired with the window open). A factory reset deletes the device's other settings too: Home Assistant still shows the last known temperatures and valve settings, so send them again, link window contacts and wall thermostats again, set the group ID if you use one, and select `auto`. The log shows "Device paired" and "Sending the stored week profile after pairing"; the attribute `programme_status` shows whether the days were acknowledged.
+
+Standalone Docker: environment variable `AUTO_PAIRING=known`.
+
+### Firmware and serial number
+
+A device sends its firmware version and serial number only when it looks for a gateway, and cannot be asked for them. The bridge keeps them from then on and shows them on the Home Assistant device page and, for thermostats, as the climate attributes `firmware` and `serial`. For a device that is already paired: start pairing on it once (thermostat: hold boost). This works with every value of `auto_pairing`; the device page follows with the next status message of the device.
+
 ### Unknown devices (`accept_unknown_devices`)
 
 A device the bridge does not know yet (not in `/data/devices.json`, not heard since the start) is created only from a telegram addressed to the gateway (`gateway_id`), or after it was paired with the bridge (`max/bridge/pair`). Its telegrams to other devices or to the broadcast address are ignored and logged once (`Ignored telegrams from an unknown device`). This keeps garbled radio lines and the neighbour's thermostats out of Home Assistant. Set `accept_unknown_devices: true` to create every device heard, as before (e.g. thermostats that are only linked to each other and never paired).

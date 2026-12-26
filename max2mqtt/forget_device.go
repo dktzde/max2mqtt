@@ -66,6 +66,8 @@ func forgetDevice(deviceID string) {
 
 // forgetDeviceCaches removes every trace of the device from the bridge's memory
 func forgetDeviceCaches(deviceID string) {
+	programmeSendMu.Lock()
+	defer programmeSendMu.Unlock()
 	if ackTracker != nil {
 		ackTracker.Forget(deviceID)
 	}
@@ -84,7 +86,11 @@ func forgetDeviceCaches(deviceID string) {
 	programmeMu.Unlock()
 	programmeStatusMu.Lock()
 	delete(programmeStatus, deviceID)
-	// programmeStatusGen is kept: a transfer still queued must not match a later one
+	// programmeStatusGen is kept and counted up: a transfer still queued must neither match a later
+	// one nor publish the device's attributes again
+	for day := range programmeStatusGen[deviceID] {
+		programmeStatusGen[deviceID][day]++
+	}
 	programmeStatusMu.Unlock()
 	noDayGroupsMu.Lock()
 	delete(noDayGroups, deviceID)
@@ -103,6 +109,13 @@ func forgetDeviceCaches(deviceID string) {
 	delete(pairedDevices, deviceID)
 	delete(unknownLogged, deviceID)
 	pairedMu.Unlock()
+	// after the caches isKnownDevice looks at, see rememberIdentity
+	identityMu.Lock()
+	delete(identities, deviceID)
+	identityMu.Unlock()
+	openPairingsMu.Lock()
+	delete(openPairings, deviceID)
+	openPairingsMu.Unlock()
 	commandStatusMu.Lock()
 	delete(commandStatus, deviceID)
 	commandStatusMu.Unlock()

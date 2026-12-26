@@ -1,3 +1,11 @@
+## 1.12.0
+
+<sub>2026-12-26</sub>
+
+- **Pairing without opening the window, new option `auto_pairing`** (default `off`, nothing changes): `known` answers a device the bridge already knows, e.g. a thermostat after a factory reset, and a device that asks for this gateway, at any time. FHEM does the same. `all` answers every device that is not looking for another gateway, also new ones. So starting the pairing on the device is enough. The pairing button (`max/bridge/pair`) keeps working with every value
+- **Week profile sent again after pairing** (with `known` or `all`): when a device acknowledged the pairing, the bridge sends the stored week profile, because a factory reset deletes it in the device. Days without an Ack stay stored and are sent again at the next pairing. After a reset the bridge also forgets the device's room (group ID), which the device lost too. Temperatures, valve settings, links and the mode are not restored: set them again and select `auto`
+- **Firmware version and serial number:** shown on the Home Assistant device page and as climate attributes `firmware` and `serial`. A device sends them only when it looks for a gateway, so for paired devices they appear after starting pairing on the device once
+
 ## 1.11.1
 
 <sub>2026-12-24</sub>

@@ -1,5 +1,5 @@
 name: "MAX! to MQTT Bridge"
-version: "1.11.1"
+version: "1.12.0"
 slug: "max2mqtt"
 description: "Bridge for MAX! Thermostats via CUL (USB serial or tcp://host:port) to MQTT in Home Assistant"
 url: https://github.com/dktzde/max2mqtt
@@ -25,6 +25,7 @@ options:
   week_profile_reserve_percent: 20
   accept_unknown_devices: false
   keep_mode_after_boost: false
+  auto_pairing: "off"
 schema:
   serial_port: str
   baud_rate: int
@@ -40,6 +41,7 @@ schema:
   week_profile_reserve_percent: int(0,100)
   accept_unknown_devices: bool?
   keep_mode_after_boost: bool?
+  auto_pairing: list(off|known|all)?
 devices:
   - "/dev/ttyACM0"
   - "/dev/ttyACM1"

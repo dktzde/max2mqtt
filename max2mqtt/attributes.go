@@ -17,6 +17,12 @@ func buildAttributes(deviceID string) map[string]interface{} {
 	attrs := map[string]interface{}{
 		"device_rf_address": deviceID,
 	}
+	if id, ok := deviceIdentity(deviceID); ok {
+		attrs["firmware"] = id.Firmware
+		if id.Serial != "" {
+			attrs["serial"] = id.Serial
+		}
+	}
 
 	stateMutex.RLock()
 	if st, ok := stateCache[deviceID]; ok {
