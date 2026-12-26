@@ -1,0 +1,784 @@
+# MAX! thermostats dashboard (max2mqtt): thermostats, popups per room, "Expert" and "Batteries". Setup: README.md
+# Paste into the raw configuration editor of a new dashboard. Replace the example names and addresses (0a1b2c …) with your own.
+
+title: Thermostats
+views:
+- title: Thermostats
+  path: thermostats
+  icon: mdi:radiator
+  type: sections
+  max_columns: 2
+  theme: max_dark
+  sections:
+  - type: grid
+    column_span: 2
+    cards:
+    - type: custom:max-thermostats-card
+      values:
+      - entity: sensor.max_bridge_duty_cycle
+        name: Duty cycle
+        unit: '%'
+        yellow_from: 50
+        red_from: 80
+  - type: grid
+    cards:
+    - type: custom:max-thermostats-card
+      title: Ground floor
+      boost_end: sensor.max_boost_end
+      boost_once: sensor.max_boost_once
+      devices:
+      - name: Living room
+        entity: climate.max_living_room
+        battery: binary_sensor.max_0a1b2c_battery
+        link: binary_sensor.max_0a1b2c_rf_error
+        vacation: sensor.max_0a1b2c_vacation_until
+        device:
+          navigation_path: "#device-living-room"
+        valve:
+          navigation_path: "#valve-living-room"
+        prog:
+          navigation_path: "#prog-living-room"
+        boost:
+          navigation_path: "#boost-living-room"
+  - type: grid
+    cards:
+    - type: custom:max-thermostats-card
+      title: Upper floor
+      boost_end: sensor.max_boost_end
+      boost_once: sensor.max_boost_once
+      devices:
+      - name: Bathroom
+        entity: climate.max_bathroom
+        battery: binary_sensor.max_0a1b2d_battery
+        link: binary_sensor.max_0a1b2d_rf_error
+        vacation: sensor.max_0a1b2d_vacation_until
+        device:
+          navigation_path: "#device-bathroom"
+        valve:
+          navigation_path: "#valve-bathroom"
+        prog:
+          navigation_path: "#prog-bathroom"
+        boost:
+          navigation_path: "#boost-bathroom"
+      - name: Bedroom
+        entity: climate.max_bedroom
+        battery: binary_sensor.max_0a1b2e_battery
+        link: binary_sensor.max_0a1b2e_rf_error
+        vacation: sensor.max_0a1b2e_vacation_until
+        device:
+          navigation_path: "#device-bedroom"
+        valve:
+          navigation_path: "#valve-bedroom"
+        prog:
+          navigation_path: "#prog-bedroom"
+        boost:
+          navigation_path: "#boost-bedroom"
+  - type: grid
+    column_span: 2
+    cards:
+    - type: tile
+      entity: sensor.max_bridge_duty_cycle
+      name: Expert
+      icon: mdi:cog
+      hide_state: true
+      tap_action:
+        action: navigate
+        navigation_path: "#expert"
+    - type: tile
+      entity: sensor.battery_overview
+      name: Batteries
+      icon: mdi:battery-heart-variant
+      tap_action:
+        action: navigate
+        navigation_path: "#batteries"
+  - type: grid
+    column_span: 2
+    cards:
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#device-living-room"
+      name: Living room
+      icon: mdi:radiator
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:max-thermostat-device-card
+        entity: climate.max_living_room
+        name: Living room
+        vacation: sensor.max_0a1b2c_vacation_until
+        dark: true
+      - type: entities
+        state_color: true
+        entities:
+        - entity: binary_sensor.max_0a1b2c_battery
+          name: Battery
+        - entity: binary_sensor.max_0a1b2c_rf_error
+          name: Radio
+      - type: markdown
+        content: |-
+          **Vacation:** the thermostat keeps the temperature until the end and returns to auto by itself, also without Home Assistant.
+          **Off:** the valve stays closed and the week programme does not run until you switch it on again.
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#boost-living-room"
+      name: Boost Living room
+      icon: mdi:rocket-launch
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:max-thermostat-boost-card
+        entity: climate.max_living_room
+        name: Living room
+        vacation: sensor.max_0a1b2c_vacation_until
+        boost_once: sensor.max_boost_once
+        duration_max: 240
+        duration_step: 5
+        valve_min: 5
+        valve_step: 5
+        durations:
+        - 15
+        - 30
+        - 60
+        - 120
+        - 240
+        valves:
+        - 25
+        - 50
+        - 75
+        - 100
+      - type: markdown
+        content: |-
+          Duration and valve opening are valid only for this boost, then the normal boost values apply again.
+          For other durations than 5–30 and 60 minutes Home Assistant ends the boost.
+          If Home Assistant fails, the boost ends after 60 minutes at the latest.
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#valve-living-room"
+      name: Living room · valve
+      icon: mdi:pipe-valve
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:plotly-graph
+        title: Living room · valve
+        hours_to_show: 24
+        refresh_interval: auto
+        autorange_after_scroll: true
+        entities:
+        - entity: climate.max_living_room
+          attribute: valve_position
+          name: Valve
+          yaxis: y2
+          unit_of_measurement: '%'
+          line:
+            color: "#2ecc71"
+            shape: hv
+            width: 2
+          hovertemplate: 'Valve: %{y:.0f} %<extra></extra>'
+          fill: tozeroy
+          fillcolor: rgba(46,204,113,0.18)
+        - entity: climate.max_living_room
+          attribute: temperature
+          name: Setpoint
+          yaxis: y
+          unit_of_measurement: °C
+          line:
+            color: "#3498db"
+            shape: hv
+            width: 2
+            dash: dot
+          hovertemplate: 'Setpoint: %{y:.1f} °C<extra></extra>'
+        - entity: climate.max_living_room
+          attribute: current_temperature
+          name: Actual
+          yaxis: y
+          unit_of_measurement: °C
+          line:
+            color: "#e74c3c"
+            shape: hv
+            width: 2
+          hovertemplate: 'Actual: %{y:.1f} °C<extra></extra>'
+        layout:
+          height: 420
+          font:
+            size: 14
+          hovermode: x unified
+          margin:
+            l: 44
+            r: 50
+            t: 40
+            b: 30
+          legend:
+            orientation: h
+            x: 0
+            y: -0.17
+            yanchor: top
+          xaxis:
+            nticks: 5
+            tickangle: 0
+            rangeselector:
+              x: 0
+              y: 1.02
+              yanchor: bottom
+              bgcolor: "#252a30"
+              activecolor: "#3f6f9c"
+              buttons:
+              - count: 6
+                step: hour
+                stepmode: backward
+                label: 6 h
+              - count: 24
+                step: hour
+                stepmode: backward
+                label: 24 h
+              - count: 3
+                step: day
+                stepmode: backward
+                label: 3 d
+              - count: 7
+                step: day
+                stepmode: backward
+                label: 7 d
+          yaxis:
+            title:
+              text: °C
+            fixedrange: true
+          yaxis2:
+            title:
+              text: Valve %
+            side: right
+            overlaying: y
+            range:
+            - 0
+            - 100
+            autorange: false
+            dtick: 20
+            showgrid: false
+            fixedrange: true
+        config:
+          displayModeBar: false
+          scrollZoom: true
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#prog-living-room"
+      name: Living room
+      icon: mdi:calendar-week
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:max-week-profile-card
+        entity: climate.max_living_room
+        title: Living room
+        group: max
+        duty_cycle: sensor.max_bridge_duty_cycle
+        link_midnight: true
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#device-bathroom"
+      name: Bathroom
+      icon: mdi:radiator
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:max-thermostat-device-card
+        entity: climate.max_bathroom
+        name: Bathroom
+        vacation: sensor.max_0a1b2d_vacation_until
+        dark: true
+      - type: entities
+        state_color: true
+        entities:
+        - entity: binary_sensor.max_0a1b2d_battery
+          name: Battery
+        - entity: binary_sensor.max_0a1b2d_rf_error
+          name: Radio
+      - type: markdown
+        content: |-
+          **Vacation:** the thermostat keeps the temperature until the end and returns to auto by itself, also without Home Assistant.
+          **Off:** the valve stays closed and the week programme does not run until you switch it on again.
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#boost-bathroom"
+      name: Boost Bathroom
+      icon: mdi:rocket-launch
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:max-thermostat-boost-card
+        entity: climate.max_bathroom
+        name: Bathroom
+        vacation: sensor.max_0a1b2d_vacation_until
+        boost_once: sensor.max_boost_once
+        duration_max: 240
+        duration_step: 5
+        valve_min: 5
+        valve_step: 5
+        durations:
+        - 15
+        - 30
+        - 60
+        - 120
+        - 240
+        valves:
+        - 25
+        - 50
+        - 75
+        - 100
+      - type: markdown
+        content: |-
+          Duration and valve opening are valid only for this boost, then the normal boost values apply again.
+          For other durations than 5–30 and 60 minutes Home Assistant ends the boost.
+          If Home Assistant fails, the boost ends after 60 minutes at the latest.
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#valve-bathroom"
+      name: Bathroom · valve
+      icon: mdi:pipe-valve
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:plotly-graph
+        title: Bathroom · valve
+        hours_to_show: 24
+        refresh_interval: auto
+        autorange_after_scroll: true
+        entities:
+        - entity: climate.max_bathroom
+          attribute: valve_position
+          name: Valve
+          yaxis: y2
+          unit_of_measurement: '%'
+          line:
+            color: "#2ecc71"
+            shape: hv
+            width: 2
+          hovertemplate: 'Valve: %{y:.0f} %<extra></extra>'
+          fill: tozeroy
+          fillcolor: rgba(46,204,113,0.18)
+        - entity: climate.max_bathroom
+          attribute: temperature
+          name: Setpoint
+          yaxis: y
+          unit_of_measurement: °C
+          line:
+            color: "#3498db"
+            shape: hv
+            width: 2
+            dash: dot
+          hovertemplate: 'Setpoint: %{y:.1f} °C<extra></extra>'
+        - entity: climate.max_bathroom
+          attribute: current_temperature
+          name: Actual
+          yaxis: y
+          unit_of_measurement: °C
+          line:
+            color: "#e74c3c"
+            shape: hv
+            width: 2
+          hovertemplate: 'Actual: %{y:.1f} °C<extra></extra>'
+        layout:
+          height: 420
+          font:
+            size: 14
+          hovermode: x unified
+          margin:
+            l: 44
+            r: 50
+            t: 40
+            b: 30
+          legend:
+            orientation: h
+            x: 0
+            y: -0.17
+            yanchor: top
+          xaxis:
+            nticks: 5
+            tickangle: 0
+            rangeselector:
+              x: 0
+              y: 1.02
+              yanchor: bottom
+              bgcolor: "#252a30"
+              activecolor: "#3f6f9c"
+              buttons:
+              - count: 6
+                step: hour
+                stepmode: backward
+                label: 6 h
+              - count: 24
+                step: hour
+                stepmode: backward
+                label: 24 h
+              - count: 3
+                step: day
+                stepmode: backward
+                label: 3 d
+              - count: 7
+                step: day
+                stepmode: backward
+                label: 7 d
+          yaxis:
+            title:
+              text: °C
+            fixedrange: true
+          yaxis2:
+            title:
+              text: Valve %
+            side: right
+            overlaying: y
+            range:
+            - 0
+            - 100
+            autorange: false
+            dtick: 20
+            showgrid: false
+            fixedrange: true
+        config:
+          displayModeBar: false
+          scrollZoom: true
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#prog-bathroom"
+      name: Bathroom
+      icon: mdi:calendar-week
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:max-week-profile-card
+        entity: climate.max_bathroom
+        title: Bathroom
+        group: max
+        duty_cycle: sensor.max_bridge_duty_cycle
+        link_midnight: true
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#device-bedroom"
+      name: Bedroom
+      icon: mdi:radiator
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:max-thermostat-device-card
+        entity: climate.max_bedroom
+        name: Bedroom
+        vacation: sensor.max_0a1b2e_vacation_until
+        dark: true
+      - type: entities
+        state_color: true
+        entities:
+        - entity: binary_sensor.max_0a1b2e_battery
+          name: Battery
+        - entity: binary_sensor.max_0a1b2e_rf_error
+          name: Radio
+      - type: markdown
+        content: |-
+          **Vacation:** the thermostat keeps the temperature until the end and returns to auto by itself, also without Home Assistant.
+          **Off:** the valve stays closed and the week programme does not run until you switch it on again.
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#boost-bedroom"
+      name: Boost Bedroom
+      icon: mdi:rocket-launch
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:max-thermostat-boost-card
+        entity: climate.max_bedroom
+        name: Bedroom
+        vacation: sensor.max_0a1b2e_vacation_until
+        boost_once: sensor.max_boost_once
+        duration_max: 240
+        duration_step: 5
+        valve_min: 5
+        valve_step: 5
+        durations:
+        - 15
+        - 30
+        - 60
+        - 120
+        - 240
+        valves:
+        - 25
+        - 50
+        - 75
+        - 100
+      - type: markdown
+        content: |-
+          Duration and valve opening are valid only for this boost, then the normal boost values apply again.
+          For other durations than 5–30 and 60 minutes Home Assistant ends the boost.
+          If Home Assistant fails, the boost ends after 60 minutes at the latest.
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#valve-bedroom"
+      name: Bedroom · valve
+      icon: mdi:pipe-valve
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:plotly-graph
+        title: Bedroom · valve
+        hours_to_show: 24
+        refresh_interval: auto
+        autorange_after_scroll: true
+        entities:
+        - entity: climate.max_bedroom
+          attribute: valve_position
+          name: Valve
+          yaxis: y2
+          unit_of_measurement: '%'
+          line:
+            color: "#2ecc71"
+            shape: hv
+            width: 2
+          hovertemplate: 'Valve: %{y:.0f} %<extra></extra>'
+          fill: tozeroy
+          fillcolor: rgba(46,204,113,0.18)
+        - entity: climate.max_bedroom
+          attribute: temperature
+          name: Setpoint
+          yaxis: y
+          unit_of_measurement: °C
+          line:
+            color: "#3498db"
+            shape: hv
+            width: 2
+            dash: dot
+          hovertemplate: 'Setpoint: %{y:.1f} °C<extra></extra>'
+        - entity: climate.max_bedroom
+          attribute: current_temperature
+          name: Actual
+          yaxis: y
+          unit_of_measurement: °C
+          line:
+            color: "#e74c3c"
+            shape: hv
+            width: 2
+          hovertemplate: 'Actual: %{y:.1f} °C<extra></extra>'
+        layout:
+          height: 420
+          font:
+            size: 14
+          hovermode: x unified
+          margin:
+            l: 44
+            r: 50
+            t: 40
+            b: 30
+          legend:
+            orientation: h
+            x: 0
+            y: -0.17
+            yanchor: top
+          xaxis:
+            nticks: 5
+            tickangle: 0
+            rangeselector:
+              x: 0
+              y: 1.02
+              yanchor: bottom
+              bgcolor: "#252a30"
+              activecolor: "#3f6f9c"
+              buttons:
+              - count: 6
+                step: hour
+                stepmode: backward
+                label: 6 h
+              - count: 24
+                step: hour
+                stepmode: backward
+                label: 24 h
+              - count: 3
+                step: day
+                stepmode: backward
+                label: 3 d
+              - count: 7
+                step: day
+                stepmode: backward
+                label: 7 d
+          yaxis:
+            title:
+              text: °C
+            fixedrange: true
+          yaxis2:
+            title:
+              text: Valve %
+            side: right
+            overlaying: y
+            range:
+            - 0
+            - 100
+            autorange: false
+            dtick: 20
+            showgrid: false
+            fixedrange: true
+        config:
+          displayModeBar: false
+          scrollZoom: true
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#prog-bedroom"
+      name: Bedroom
+      icon: mdi:calendar-week
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:max-week-profile-card
+        entity: climate.max_bedroom
+        title: Bedroom
+        group: max
+        duty_cycle: sensor.max_bridge_duty_cycle
+        link_midnight: true
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#expert"
+      name: Expert
+      icon: mdi:cog
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 960px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: custom:max-expert-card
+        duty_cycle: sensor.max_bridge_duty_cycle
+        duty_limit: input_number.max_expert_duty_limit
+        devices:
+        - name: Living room
+          rf: 0A1B2C
+        - name: Bathroom
+          rf: 0A1B2D
+        - name: Bedroom
+          rf: 0A1B2E
+        lists:
+        - title: Boost duration
+          field: boost_duration
+          entity: number.boost_duration
+          options:
+          - - 0
+            - '0'
+          - - 5
+            - '5'
+          - - 10
+            - '10'
+          - - 15
+            - '15'
+          - - 20
+            - '20'
+          - - 25
+            - '25'
+          - - 30
+            - '30'
+          - - 60
+            - '60'
+        - title: Boost valve
+          field: boost_valve_position
+          entity: number.boost_valve_position
+        - title: Comfort
+          field: comfort_temp
+          entity: number.comfort_temperature
+        - title: Eco
+          field: eco_temp
+          entity: number.eco_temperature
+        - title: Window temperature
+          field: window_open_temp
+          entity: number.window_open_temperature
+        - title: Window duration
+          field: window_open_duration
+          entity: number.window_open_duration
+        - title: Maximum valve
+          field: max_valve_setting
+          entity: number.max_valve_setting
+        - title: Valve offset
+          field: valve_offset
+          entity: number.valve_offset
+        - title: Minimum temperature
+          field: min_temp
+          entity: number.minimum_temperature
+        - title: Maximum temperature
+          field: max_temp
+          entity: number.maximum_temperature
+        - title: Decalcification
+          field: decalc_day
+          entity: select.decalcification_day
+          options:
+          - - Mon
+            - Mon
+          - - Tue
+            - Tue
+          - - Wed
+            - Wed
+          - - Thu
+            - Thu
+          - - Fri
+            - Fri
+          - - Sat
+            - Sat
+          - - Sun
+            - Sun
+          unit: ''
+          second:
+            title: Decalcification hour
+            field: decalc_hour
+            entity: number.decalcification_hour
+            unit: h
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: "#batteries"
+      name: Batteries
+      icon: mdi:battery-heart-variant
+      popup_style: classic
+      popup_mode: centered
+      width_desktop: 620px
+      bg_color: var(--card-background-color)
+      bg_opacity: 100
+      cards:
+      - type: markdown
+        content: |
+          {%- set F = {'green': '🟢 ', 'yellow': '🟡 ', 'red': '🔴 ', 'grey': '⚪ '} -%}
+          {%- set L = state_attr('sensor.battery_overview', 'devices') or [] -%}
+          | Device | Battery |
+          |:--|:--|
+          {%- for g in L | map(attribute='group') | unique %}
+          | **{{ g }}** | |
+          {%- for z in L if z.group == g %}
+          | {{ z.name }} | {{ F.get(z.color, '') }}{{ z.value }} |
+          {%- endfor %}
+          {%- endfor %}
+      - type: markdown
+        content: 🟢 good · 🟡 watch · 🔴 replace · ⚪ no value

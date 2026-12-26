@@ -49,6 +49,7 @@ There is no `STATUS.md`: the maintainer keeps the device state and the next step
 - `max2mqtt/week_profile.go`: week profile (per-day text entities, Cube `programme` format)
 - `max2mqtt/shutter_contact.go`, `push_button.go`, `vacation.go`: shutter contacts, eco push buttons, vacation mode
 - `max2mqtt/*_test.go`: unit tests (`go test ./...` in `max2mqtt/`)
+- `dashboards/`: example dashboard (cards, packages, theme) with placeholder names, not part of the app
 - `README.md`, `max2mqtt/README.md`, `max2mqtt/DOCS.md`: repository page, app overview, Documentation tab
 - `.github/workflows/build.yml`: go vet and tests, image build, start and stop for amd64 and arm64
 - `.github/workflows/release.yml`, `.github/scripts/release.sh`: GitHub pre-release for each new version on `main`

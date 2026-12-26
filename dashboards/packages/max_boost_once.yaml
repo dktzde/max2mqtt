@@ -1,0 +1,463 @@
+# MAX! thermostats: one-time boost with its own duration (up to 4 hours) and valve opening, afterwards the normal boost values are restored.
+# Operated from the popup "boost" (double tap on "Boost"). Needs max_thermostats.yaml (command forwarder).
+
+# ══ SETTINGS ════════════════════════════════════════════════════════════════
+# The limits and steps (first four values) are also in dashboard.yaml: change them in both files.
+script:
+  max_boost_start:
+    variables: &settings
+      duration_max: 240         # min, longest boost
+      duration_step: 5          # min, step and shortest boost
+      valve_min: 5              # %, smallest valve opening
+      valve_step: 5             # %, the thermostat only knows steps of 5 %
+      device_durations: [5, 10, 15, 20, 25, 30, 60]   # min, the thermostat can do these itself; everything else is timed by Home Assistant with device_max
+      device_max: 60            # min, longest duration in the thermostat (if Home Assistant fails, the boost ends after this time at the latest)
+      renew_min: 50             # min after the last command the boost is sent again (below device_max, reserve for a restart)
+      late_min: 4               # min the thermostat may report its own end late, then Home Assistant ends the boost
+      retry_min: 10             # min between tries if stopping or restoring was not confirmed
+# ════════════════════════════════════════════════════════════════════════════
+
+    # How it works (stored in sensor.max_boost_once, attribute running {climate: {...}}, survives restarts)
+    #   new     → write boost duration/valve to the thermostat, then send the boost.
+    #   running → send again every renew_min, at the end preset none (mode and setpoint from before). If something else ends it
+    #             (−/+, auto, manual, button on the device), the boost is over.
+    #   restore → as soon as no boost runs: write the old boost values back and delete the entry. If somebody else changed the
+    #             boost values in the meantime, those are kept.
+    # Duty cycle: about 9 % at the start, 3–6 % per renewal, about 9 % at the end.
+    alias: "MAX! one-time boost: start"
+    description: "Starts a boost whose duration and valve opening are valid only for this boost."
+    icon: mdi:rocket-launch
+    mode: queued
+    max: 12
+    fields:
+      thermostat:
+        description: "Climate entity of max2mqtt"
+        required: true
+        selector:
+          entity:
+            domain: climate
+      duration:
+        description: "Minutes in steps of 5"
+        required: true
+        selector:
+          number:
+            min: 5
+            max: 240
+            step: 5
+      valve:
+        description: "Valve opening in %, steps of 5"
+        required: true
+        selector:
+          number:
+            min: 5
+            max: 100
+            step: 5
+    sequence:
+      - variables:
+          th: "{{ thermostat | default('') | string }}"
+          d: "{{ duration | default(-1) | float(-1) | int }}"
+          v: "{{ valve | default(-1) | float(-1) | int }}"
+      - variables:
+          error: >-
+            {%- if states(th) in ['unavailable', 'unknown'] -%}thermostat not available
+            {%- elif not state_attr(th, 'device_rf_address') -%}not a MAX! thermostat
+            {%- elif states(th) == 'off' -%}thermostat is off or on vacation
+            {%- elif state_attr(th, 'boost_duration') is not number or state_attr(th, 'boost_value') is not number -%}normal boost values of the thermostat unknown
+            {%- elif d < duration_step or d > duration_max or d % duration_step != 0 -%}duration must be {{ duration_step }} to {{ duration_max }} minutes in steps of {{ duration_step }}
+            {%- elif v < valve_min or v > 100 or v % valve_step != 0 -%}valve must be {{ valve_min }} to 100 % in steps of {{ valve_step }}
+            {%- endif -%}
+      - if: "{{ error | string | length > 0 }}"
+        then:
+          - variables:
+              answer:
+                ok: false
+                message: "Not started: {{ error }}."
+          - stop: "Boost not started"
+            response_variable: answer
+      - variables:
+          before: "{{ (state_attr('sensor.max_boost_once', 'running') or {}).get(th, {}) }}"
+      - event: max_boost_store
+        event_data:
+          action: new
+          thermostat: "{{ th }}"
+          # old_*: normal device values; if a one-time boost is already running, keep the values it stored
+          changes: >-
+            {{ {'id': 'B' ~ now().timestamp(), 'phase': 'new', 'duration': d, 'valve': v,
+                'device': d if d in device_durations else device_max, 'exact': d in device_durations,
+                'old_duration': before.get('old_duration', state_attr(th, 'boost_duration')) | int,
+                'old_valve': before.get('old_valve', state_attr(th, 'boost_value')) | int,
+                'end': now().timestamp() + d * 60, 'sent': 0, 'tried': 0, 'stop': 1 == 0} }}
+      - delay:
+          milliseconds: 500
+      - event: max_boost_kick
+      - variables:
+          answer:
+            ok: true
+            message: "Sending boost {{ v }} %."
+      - stop: "Boost stored"
+        response_variable: answer
+
+  # Stop the running boost (one-time or normal): mode and setpoint from before.
+  max_boost_stop:
+    alias: "MAX! one-time boost: stop"
+    description: "Stops the running boost of a MAX! thermostat (one-time or normal)."
+    icon: mdi:rocket-launch-outline
+    mode: queued
+    max: 12
+    fields:
+      thermostat:
+        description: "Climate entity"
+        required: true
+        selector:
+          entity:
+            domain: climate
+    sequence:
+      # In the phase restore the processing sends nothing more to end a boost: stop directly
+      - if: "{{ (state_attr('sensor.max_boost_once', 'running') or {}).get(thermostat, {}).get('phase') in ['new', 'running'] }}"
+        then:
+          - event: max_boost_store
+            event_data:
+              action: set
+              thermostat: "{{ thermostat }}"
+              changes: "{{ {'stop': 1 == 1, 'tried': 0} }}"
+          - delay:
+              milliseconds: 500
+          - event: max_boost_kick
+        else:
+          # preset none only during a boost: otherwise it switches to auto
+          - if: "{{ state_attr(thermostat, 'preset_mode') == 'boost' }}"
+            then:
+              - action: climate.set_preset_mode
+                target:
+                  entity_id: "{{ thermostat }}"
+                data:
+                  preset_mode: "none"
+      - variables:
+          answer:
+            ok: true
+            message: "Stop sent."
+      - stop: "Stop sent"
+        response_variable: answer
+
+  # Internal: send boost/none and wait for the acknowledgement. Returns {ok}.
+  max_boost_send_preset:
+    alias: "MAX! one-time boost: send preset"
+    description: "Internal: sends boost/none to a MAX! thermostat and waits for the acknowledgement."
+    icon: mdi:radio-tower
+    mode: parallel
+    max: 6
+    fields:
+      thermostat:
+        description: "Climate entity"
+        required: true
+        selector:
+          entity:
+            domain: climate
+      preset:
+        description: "boost or none"
+        required: true
+        selector:
+          text:
+    sequence:
+      - variables:
+          sent: "{{ now().timestamp() }}"
+      - action: climate.set_preset_mode
+        target:
+          entity_id: "{{ thermostat }}"
+        data:
+          preset_mode: "{{ preset }}"
+      - wait_template: >-
+          {%- set st = state_attr(thermostat, 'command_status') or {} -%}
+          {{ as_timestamp(st.get('at'), 0) >= sent | float(0)
+             and st.get('state') in ['acknowledged', 'not_acknowledged', 'not_sent']
+             and preset in ((st.get('command') or '') | lower) }}
+        timeout: "00:03:20"
+      - variables:
+          result:
+            ok: >-
+              {%- set st = state_attr(thermostat, 'command_status') or {} -%}
+              {{ wait.completed and st.get('state') == 'acknowledged' and as_timestamp(st.get('at'), 0) >= sent | float(0) }}
+      - stop: "Done"
+        response_variable: result
+
+  # Internal: write boost duration and valve (the command always contains the whole valve group), up to 2 tries. Returns {ok}.
+  max_boost_write_config:
+    alias: "MAX! one-time boost: write boost values"
+    description: "Internal: writes boost duration and valve opening to a MAX! thermostat and waits for the acknowledgement."
+    icon: mdi:pipe-valve
+    mode: parallel
+    max: 6
+    fields:
+      thermostat:
+        description: "Climate entity"
+        required: true
+        selector:
+          entity:
+            domain: climate
+      duration:
+        description: "Boost duration in minutes"
+        required: true
+        selector:
+          number:
+            min: 0
+            max: 60
+            step: 5
+      valve:
+        description: "Boost valve opening in %"
+        required: true
+        selector:
+          number:
+            min: 0
+            max: 100
+            step: 5
+    sequence:
+      - variables:
+          payload: >-
+            {%- set day = state_attr(thermostat, 'decalc_day') -%}
+            {%- set known = [day, state_attr(thermostat, 'decalc_time'), state_attr(thermostat, 'max_valve'), state_attr(thermostat, 'valve_offset')] -%}
+            {%- if none in known -%}unknown
+            {%- else -%}
+              {{ {'boost_duration': duration | int, 'boost_valve_position': valve | int,
+                  'decalc_day': ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'][day] if day is number else day,
+                  'decalc_hour': known[1] | int, 'max_valve_setting': known[2] | int, 'valve_offset': known[3] | int} }}
+            {%- endif -%}
+          result:
+            ok: false
+      - if: "{{ payload is not mapping }}"   # never overwrite unknown device values with defaults
+        then:
+          - stop: "Device values unknown"
+            response_variable: result
+      - repeat:
+          sequence:
+            - variables:
+                sent: "{{ now().timestamp() }}"
+            - event: max_mqtt_send
+              event_data:
+                rf: "RF:{{ state_attr(thermostat, 'device_rf_address') }}"
+                topic: "config/set"
+                data: "{{ payload }}"
+            - wait_template: >-
+                {%- set st = (state_attr(thermostat, 'config_status') or {}).get('valve', {}) -%}
+                {{ as_timestamp(st.get('at'), 0) >= sent | float(0) and st.get('state') in ['acknowledged', 'not_acknowledged', 'not_sent'] }}
+              timeout: "00:03:20"
+            - variables:
+                result:
+                  ok: >-
+                    {%- set st = (state_attr(thermostat, 'config_status') or {}).get('valve', {}) -%}
+                    {#- the expert popup may write the same group at the same time: the values must be ours, too -#}
+                    {{ st.get('state') == 'acknowledged' and as_timestamp(st.get('at'), 0) >= sent | float(0)
+                       and state_attr(thermostat, 'boost_duration') | int(-1) == payload.boost_duration
+                       and state_attr(thermostat, 'boost_value') | int(-1) == payload.boost_valve_position }}
+          until: "{{ result.ok | bool(false) or repeat.index >= 2 }}"
+      - stop: "Done"
+        response_variable: result
+
+  # Internal: works through all stored boosts, one after the other. Called only by the automation below.
+  max_boost_process:
+    alias: "MAX! one-time boost: process"
+    description: "Internal: starts, renews and ends one-time boosts and restores the normal boost values."
+    icon: mdi:cog-play
+    mode: queued
+    max: 10
+    max_exceeded: silent
+    variables: *settings
+    sequence:
+      - repeat:
+          for_each: "{{ (state_attr('sensor.max_boost_once', 'running') or {}).keys() | list }}"
+          sequence:
+            - variables:
+                th: "{{ repeat.item }}"
+                x: "{{ (state_attr('sensor.max_boost_once', 'running') or {}).get(repeat.item, {}) }}"
+                there: "{{ states(repeat.item) not in ['unavailable', 'unknown'] and x.get('phase', '') != '' }}"
+                time_now: "{{ now().timestamp() }}"
+            - choose:
+                # ── Start: write the boost values, then boost ──
+                - conditions: "{{ there and x.phase == 'new' }}"
+                  sequence:
+                    - variables:
+                        config_ok: >-
+                          {{ state_attr(th, 'boost_duration') | int(-1) == x.device and state_attr(th, 'boost_value') | int(-1) == x.valve
+                             and (state_attr(th, 'config_status') or {}).get('valve', {}).get('state', 'acknowledged') == 'acknowledged' }}
+                        boost_ok: "{{ 1 == 0 }}"
+                        cancelled: "{{ x.stop or states(th) == 'off' }}"
+                    - if: "{{ not config_ok and not cancelled }}"
+                      then:
+                        - action: script.max_boost_write_config
+                          data:
+                            thermostat: "{{ th }}"
+                            duration: "{{ x.device }}"
+                            valve: "{{ x.valve }}"
+                          response_variable: r_config
+                        - variables:
+                            config_ok: "{{ r_config.ok | default(false) | bool(false) }}"
+                    # Stopped or other values chosen in the meantime? Then do not send a boost with the old values
+                    - variables:
+                        y: "{{ (state_attr('sensor.max_boost_once', 'running') or {}).get(th, {}) }}"
+                        cancelled: "{{ cancelled or states(th) in ['off', 'unavailable', 'unknown'] }}"   # switched off or vacation while writing
+                    - if: "{{ config_ok and not cancelled and y.get('id') == x.id and not y.get('stop') }}"
+                      then:
+                        - action: script.max_boost_send_preset
+                          data:
+                            thermostat: "{{ th }}"
+                            preset: boost
+                          response_variable: r_boost
+                        - variables:
+                            boost_ok: "{{ r_boost.ok | default(false) | bool(false) }}"
+                    - event: max_boost_store
+                      event_data:
+                        action: set
+                        thermostat: "{{ th }}"
+                        id: "{{ x.id }}"
+                        changes: >-
+                          {%- set t = now().timestamp() -%}
+                          {{ {'phase': 'running', 'sent': t, 'end': t + x.duration * 60, 'tried': 0} if boost_ok else {'phase': 'restore', 'tried': 0} }}
+                        error: >-
+                          {{ '' if boost_ok or cancelled or y.get('stop') or y.get('id') != x.id
+                             else 'Boost not confirmed' if config_ok else 'Duration/valve not confirmed' }}
+                - conditions: "{{ there and x.phase == 'running' }}"
+                  sequence:
+                    # The bridge may report boost → old → boost within about 2 s
+                    - wait_template: "{{ state_attr(th, 'preset_mode') == 'boost' }}"
+                      timeout: "00:00:15"
+                    - choose:
+                        # ── Boost over: ended on the device or by something else ──
+                        - conditions: "{{ not wait.completed }}"
+                          sequence:
+                            - event: max_boost_store
+                              event_data:
+                                action: set
+                                thermostat: "{{ th }}"
+                                id: "{{ x.id }}"
+                                changes: "{{ {'phase': 'restore', 'tried': 0} }}"
+                        # ── End: time is over or "Stop boost" was pressed ──
+                        - conditions: "{{ x.stop or time_now >= x.end + (late_min * 60 if x.exact else 0) }}"
+                          sequence:
+                            - if: "{{ time_now - x.tried >= retry_min * 60 }}"
+                              then:
+                                - action: script.max_boost_send_preset
+                                  data:
+                                    thermostat: "{{ th }}"
+                                    preset: "none"
+                                  response_variable: r_end
+                                - event: max_boost_store
+                                  event_data:
+                                    action: set
+                                    thermostat: "{{ th }}"
+                                    id: "{{ x.id }}"
+                                    changes: >-
+                                      {{ {'phase': 'restore', 'tried': 0} if r_end.ok | default(false) | bool(false) else {'tried': now().timestamp()} }}
+                                    error: "{{ '' if r_end.ok | default(false) | bool(false) else 'Stop not confirmed' }}"
+                        # ── Renew if the thermostat would otherwise stop before the end ──
+                        - conditions: "{{ time_now - x.sent >= renew_min * 60 and x.end > x.sent + x.device * 60 + 30 }}"
+                          sequence:
+                            - action: script.max_boost_send_preset
+                              data:
+                                thermostat: "{{ th }}"
+                                preset: boost
+                              response_variable: r_renew
+                            - event: max_boost_store
+                              event_data:
+                                action: set
+                                thermostat: "{{ th }}"
+                                id: "{{ x.id }}"
+                                changes: "{{ {'sent': now().timestamp()} if r_renew.ok | default(false) | bool(false) else {} }}"
+                                error: "{{ '' if r_renew.ok | default(false) | bool(false) else 'Renewal not confirmed' }}"
+            - delay:
+                milliseconds: 500
+            # ── Restore the normal boost values as soon as no boost is running ──
+            - variables:
+                x: "{{ (state_attr('sensor.max_boost_once', 'running') or {}).get(th, {}) }}"
+            - if: >-
+                {{ there and x.get('phase') == 'restore' and state_attr(th, 'preset_mode') != 'boost'
+                   and now().timestamp() - x.tried >= retry_min * 60 }}
+              then:
+                - variables:
+                    # only if the thermostat still has the values of this boost
+                    needed: >-
+                      {{ state_attr(th, 'boost_duration') | int(-1) == x.device and state_attr(th, 'boost_value') | int(-1) == x.valve
+                         and (x.device != x.old_duration or x.valve != x.old_valve) }}
+                    restored: "{{ not needed }}"
+                - if: "{{ needed }}"
+                  then:
+                    - action: script.max_boost_write_config
+                      data:
+                        thermostat: "{{ th }}"
+                        duration: "{{ x.old_duration }}"
+                        valve: "{{ x.old_valve }}"
+                      response_variable: r_restore
+                    - variables:
+                        restored: "{{ r_restore.ok | default(false) | bool(false) }}"
+                - event: max_boost_store
+                  event_data:
+                    action: "{{ 'delete' if restored else 'set' }}"
+                    thermostat: "{{ th }}"
+                    id: "{{ x.id }}"
+                    changes: "{{ {'tried': now().timestamp()} }}"
+                    # restored: keep the error of a failed start, clear only an earlier restore error
+                    error: >-
+                      {%- set last = (state_attr('sensor.max_boost_once', 'error') or {}).get(th, {}).get('text', '') -%}
+                      {{ 'Normal boost values not restored' if not restored else '' if last == 'Normal boost values not restored' else last }}
+
+# Runs the processing: at once after start/stop, else every minute while something is stored.
+automation:
+  - id: max_boost_once_tick
+    alias: "MAX! one-time boost: tick"
+    description: "Calls script.max_boost_process while sensor.max_boost_once has something stored."
+    mode: queued
+    max: 10
+    max_exceeded: silent
+    triggers:
+      - trigger: event
+        event_type: max_boost_kick
+        id: kick
+      - trigger: time_pattern
+        minutes: "/1"
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ states('sensor.max_boost_once') | int(0) > 0
+             and (trigger.id == 'kick' or is_state('script.max_boost_process', 'off')) }}
+    actions:
+      - action: script.turn_on
+        target:
+          entity_id: script.max_boost_process
+
+# Stored boosts, set only through the event max_boost_store (scripts above). Times in Unix seconds.
+#   running {climate: {id, phase, duration, valve, device, exact, old_duration, old_valve, end, sent, tried, stop}}
+#   error {climate: {text, time}} = last failure, until the next start
+template:
+  - triggers:
+      - trigger: event
+        event_type: max_boost_store
+    variables:
+      new: >-
+        {%- set d = trigger.event.data -%}
+        {%- set th = d.thermostat -%}
+        {%- set old = state_attr('sensor.max_boost_once', 'running') or {} -%}
+        {%- set ns = namespace(w={}, f={}) -%}
+        {%- for k, v in old.items() if k != th -%}{%- set ns.w = dict(ns.w, **{k: v}) -%}{%- endfor -%}
+        {%- for k, v in (state_attr('sensor.max_boost_once', 'error') or {}).items() if k != th or d.action != 'new' -%}
+          {%- set ns.f = dict(ns.f, **{k: v}) -%}
+        {%- endfor -%}
+        {%- if d.action == 'new' -%}
+          {%- set ns.w = dict(ns.w, **{th: d.changes}) -%}
+        {%- elif th in old -%}
+          {%- set fits = 'id' not in d or d.id == old[th].id -%}{#- step of a boost that was replaced in the meantime → ignore -#}
+          {%- if not fits -%}{%- set ns.w = dict(ns.w, **{th: old[th]}) -%}
+          {%- elif d.action == 'set' -%}{%- set ns.w = dict(ns.w, **{th: dict(old[th], **d.changes)}) -%}
+          {%- endif -%}
+          {%- if fits and 'error' in d and d.error != ns.f.get(th, {}).get('text') -%}{#- empty = clear, same text = keep the time -#}
+            {%- set ns.f = dict(ns.f.items() | rejectattr(0, 'eq', th)) -%}
+            {%- if d.error -%}{%- set ns.f = dict(ns.f, **{th: {'text': d.error | string, 'time': now().timestamp()}}) -%}{%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+        {{ {'w': ns.w, 'f': ns.f} }}
+    sensor:
+      - name: "MAX Boost Once"
+        unique_id: max_boost_once
+        default_entity_id: sensor.max_boost_once
+        icon: mdi:rocket-launch
+        state: "{{ new.w | length }}"
+        attributes:
+          running: "{{ new.w }}"
+          error: "{{ new.f }}"
