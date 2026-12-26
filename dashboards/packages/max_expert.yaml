@@ -106,7 +106,8 @@ script:
             response_variable: answer
       - event: max_expert_store
         event_data:
-          action: "{{ 'remove' if same | bool(false) else 'set' }}"
+          # While writing, the old value may already be on its way: keep a reverted value until it is confirmed
+          action: "{{ 'remove' if same | bool(false) and is_state('script.max_expert_write', 'off') else 'set' }}"
           rf: "{{ address }}"
           values: "{{ {field: new} }}"
           # Rounded up to the full minute: the automation looks every full minute, so the displayed time is right
@@ -173,6 +174,13 @@ script:
       - repeat:
           for_each: "{{ jobs }}"
           sequence:
+            # Current values of this job: changed again → newest value, discarded → skip
+            - variables:
+                changes: >-
+                  {%- set cur = (state_attr('sensor.max_expert_pending', 'pending') or {}).get(repeat.item['rf'] | replace('RF:', ''), {}) -%}
+                  {%- set ns = namespace(d={}) -%}
+                  {%- for f in repeat.item['values'] if f in cur -%}{%- set ns.d = dict(ns.d, **{f: cur[f]}) -%}{%- endfor -%}
+                  {{ ns.d }}
             # Limit, only before the first group of a thermostat: from here on all other commands wait (duty cycle unknown = wait too)
             - if: >-
                 {{ held or (repeat.item['first'] and states(duty_sensor) | float(100) + duty_room
@@ -180,11 +188,11 @@ script:
               then:
                 - variables:
                     held: "{{ 1 == 1 }}"
-              else:
+            - if: "{{ not held and changes | length > 0 }}"
+              then:
                 - variables:
                     address: "{{ repeat.item['rf'] }}"
                     group: "{{ repeat.item['group'] }}"
-                    changes: "{{ repeat.item['values'] }}"
                     climate: >-
                       {%- set r = repeat.item['rf'] | replace('RF:', '') -%}
                       {{ states.climate | selectattr('attributes.device_rf_address', 'defined')
@@ -194,7 +202,7 @@ script:
                       {%- set r = repeat.item['rf'] | replace('RF:', '') | lower -%}
                       {%- set ns = namespace(d={}, ok=true) -%}
                       {%- for f, e in groups[repeat.item['group']].items() -%}
-                        {%- if f in repeat.item['values'] -%}{%- set v = repeat.item['values'][f] -%}
+                        {%- if f in changes -%}{%- set v = changes[f] -%}
                         {%- elif f == 'decalc_day' -%}{%- set v = states('select.max_' ~ r ~ '_' ~ e) -%}
                         {%- else -%}
                           {%- set z = states('number.max_' ~ r ~ '_' ~ e) | float(none) -%}
@@ -219,11 +227,24 @@ script:
                       timeout:
                         seconds: "{{ ack_s | int }}"
                       continue_on_timeout: true
+                    # The boost package may write the same group at the same time: the device values must be ours, too
+                    - wait_template: &confirmed >-
+                        {%- set r = address | replace('RF:', '') | lower -%}
+                        {%- set ns = namespace(ok=true) -%}
+                        {%- for f, v in changes.items() -%}
+                          {%- set s = states(('select' if f == 'decalc_day' else 'number') ~ '.max_' ~ r ~ '_' ~ groups[group][f]) -%}
+                          {%- if (f == 'decalc_day' and s != v) or (f != 'decalc_day' and s | float(-999) != v | float(-998)) -%}{%- set ns.ok = false -%}{%- endif -%}
+                        {%- endfor -%}
+                        {{ ns.ok }}
+                      timeout: "00:00:05"
+                      continue_on_timeout: true
+                - variables:
+                    matches: *confirmed
                 - variables:
                     status: >-
                       {%- set s = (state_attr(climate, 'config_status') or {}).get(group, {}) -%}
                       {%- if payload is not mapping or climate == 'none_found' -%} unknown
-                      {%- elif s.get('at') and as_datetime(s.get('at')) >= as_datetime(sent_at) -%} {{ s.get('state') }}
+                      {%- elif s.get('at') and as_datetime(s.get('at')) >= as_datetime(sent_at) -%} {{ 'overwritten' if s.get('state') == 'acknowledged' and not matches else s.get('state') }}
                       {%- else -%} no_answer
                       {%- endif -%}
                 - event: max_expert_store
@@ -238,7 +259,6 @@ script:
       - event: max_expert_store
         event_data:
           action: end
-          due: "{{ retry_at }}"
           waits_duty: "{{ held }}"
           now: "{{ now().isoformat() }}"
       - delay: "00:00:01"
@@ -324,7 +344,8 @@ automation:
             automatic: true
 
 # Waiting changes, set only through the event max_expert_store (scripts above). State = number of changes, attributes:
-#   pending {rf: {field: value}}, due (time or empty), result {rf: {ok, time, reason}}, waits_duty (true = the rest waits for the duty cycle)
+#   pending {rf: {field: value}}, due (time or empty), result {rf: {ok, time, reason}}, waits_duty (true = the rest waits for the duty cycle),
+#   edited (true = changed since the last write started: its end keeps the new due time)
 template:
   - triggers:
       - trigger: event
@@ -338,12 +359,12 @@ template:
         {%- set vals = d.get('values') or {} -%}
         {%- set a = d.action -%}
         {%- set ns = namespace(w=old, e=state_attr(s, 'result') or {}, f=state_attr(s, 'due') | default('', true) | string,
-                                k=state_attr(s, 'waits_duty') | bool(false)) -%}
+                                k=state_attr(s, 'waits_duty') | bool(false), c=state_attr(s, 'edited') | bool(false)) -%}
         {%- if a == 'clear' -%}
           {%- set ns.w = {} -%}{%- set ns.e = {} -%}{%- set ns.k = false -%}
         {%- elif a == 'set' -%}
           {%- set ns.w = dict(old, **{rf: dict(old.get(rf, {}), **vals)}) -%}
-          {%- set ns.f = d.due | string -%}{%- set ns.k = false -%}
+          {%- set ns.f = d.due | string -%}{%- set ns.k = false -%}{%- set ns.c = true -%}
         {%- elif a in ['remove', 'done'] -%}
           {#- remove: drop the field; done: only if the value was not changed again since sending -#}
           {%- set r = namespace(d={}) -%}
@@ -354,9 +375,9 @@ template:
           {%- for k, v in old.items() if k != rf -%}{%- set o.d = dict(o.d, **{k: v}) -%}{%- endfor -%}
           {%- set ns.w = dict(o.d, **{rf: r.d}) if r.d else o.d -%}
         {%- elif a == 'start' -%}
-          {%- set ns.f = d.due | string -%}{%- set ns.k = false -%}
+          {%- set ns.f = d.due | string -%}{%- set ns.k = false -%}{%- set ns.c = false -%}
           {%- if not d.get('resume') | bool(false) -%}{%- set ns.e = {} -%}{%- endif -%}
-        {%- elif a == 'end' and ns.f == d.due | string -%}
+        {%- elif a == 'end' and not ns.c -%}
           {#- the rest waits for the duty cycle → due at once, the automation waits for the limit; else send nothing more by itself -#}
           {%- set ns.k = d.get('waits_duty') | bool(false) -%}
           {%- set ns.f = d.now | string if ns.k else '' -%}
@@ -368,7 +389,7 @@ template:
           {%- for k, v in ns.e.items() if k != rf -%}{%- set o.d = dict(o.d, **{k: v}) -%}{%- endfor -%}
           {%- set ns.e = o.d -%}
         {%- endif -%}
-        {{ {'w': ns.w, 'e': ns.e, 'f': ns.f if ns.w else '', 'k': (ns.k and ns.w | length > 0)} }}
+        {{ {'w': ns.w, 'e': ns.e, 'f': ns.f if ns.w else '', 'k': (ns.k and ns.w | length > 0), 'c': ns.c} }}
     sensor:
       - name: "MAX Expert Pending"
         unique_id: max_expert_pending
@@ -380,6 +401,7 @@ template:
           due: "{{ new.f }}"
           result: "{{ new.e }}"
           waits_duty: "{{ new.k }}"
+          edited: "{{ new.c }}"
           duty_room: *duty_room   # shown by the card
 
 # Limit for writing from the popup "Expert" only (select "limit" there), not for setpoints, boost or vacation.
