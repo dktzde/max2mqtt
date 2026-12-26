@@ -1,0 +1,137 @@
+# MAX! thermostats dashboard, base package: command forwarder, vacation script (popup "device") and end time of running boosts.
+
+# ══ SETTINGS ════════════════════════════════════════════════════════════════
+script:
+  max_vacation_set:
+    variables:
+      temp_min: 5               # °C, lowest vacation temperature
+      temp_max: 30.5            # °C, highest vacation temperature
+      at_least: {}              # °C, higher lower limit per thermostat, e.g. {climate.max_kitchen: 10}
+      blocked: {}               # forbidden values [from, to] per thermostat, e.g. {climate.max_office: [5, 8.5]}
+# Thermostats for the boost end time: list "entity_id" at the bottom of this file.
+# ════════════════════════════════════════════════════════════════════════════
+
+    # Sends max/<rf>/vacation/set. At the end the thermostat returns to auto by itself, also without Home Assistant.
+    # MAX! only knows :00 and :30, the end is rounded down. The card shows the answer {ok, message}.
+    alias: "MAX! set vacation"
+    description: "Sends a MAX! thermostat on vacation with a fixed temperature until a point in time."
+    icon: mdi:beach
+    mode: queued
+    max: 10
+    fields:
+      thermostat:
+        description: "Climate entity of max2mqtt"
+        required: true
+        selector:
+          entity:
+            domain: climate
+      temperature:
+        description: "°C in steps of 0.5"
+        required: true
+        selector:
+          number:
+            min: 5
+            max: 30.5
+            step: 0.5
+      until:
+        description: "End, e.g. 2026-12-27 18:00"
+        required: true
+        selector:
+          datetime:
+    sequence:
+      - variables:
+          th: "{{ thermostat | default('') | string }}"
+          # "RF:" keeps the address a string: digits only would become a number
+          address: "RF:{{ state_attr(th, 'device_rf_address') | default('', true) | string | upper }}"
+          w: "{{ temperature | default(-99) | float(-99) }}"
+          # "YYYY-MM-DD HH:MM", rounded down to the half hour, empty = invalid
+          end: >-
+            {%- set d = until | default('') | string | as_datetime(none) -%}
+            {%- if d is not none -%}
+              {%- set d = d.replace(tzinfo=now().tzinfo) if d.tzinfo is none else d | as_local -%}
+              {{ d.replace(minute=(d.minute // 30) * 30, second=0, microsecond=0).strftime('%Y-%m-%d %H:%M') }}
+            {%- endif -%}
+          error: >-
+            {%- set low = at_least.get(th, temp_min) | float -%}
+            {%- set span = blocked.get(th) -%}
+            {%- if not address is match('^RF:[0-9A-F]{6}$') -%}not a MAX! thermostat
+            {%- elif w < low or w > temp_max -%}temperature must be between {{ low }} and {{ temp_max }} °C
+            {%- elif (w * 2) != (w * 2) | round(0) -%}temperature only in steps of 0.5
+            {%- elif span and span[0] <= w <= span[1] -%}{{ span[0] }} to {{ span[1] }} °C are blocked here
+            {%- elif not end -%}invalid end
+            {%- elif end <= now().strftime('%Y-%m-%d %H:%M') -%}the end is not in the future (full and half hours only)
+            {%- endif -%}
+      - if: "{{ error | string | length > 0 }}"
+        then:
+          - variables:
+              answer:
+                ok: false
+                message: "Not sent: {{ error }}."
+          - stop: "Vacation not sent"
+            response_variable: answer
+      - event: max_mqtt_send
+        event_data:
+          rf: "{{ address }}"
+          topic: "vacation/set"
+          data:
+            temperature: "{{ w }}"
+            until: "{{ end }}"
+      - variables:
+          answer:
+            ok: true
+            message: "Sent: vacation {{ w }} °C until {{ end }}."
+      - stop: "Vacation sent"
+        response_variable: answer
+
+# Forwards the event max_mqtt_send to MQTT: mqtt.publish needs an admin, scripts run as the user who started them, automations do not.
+automation:
+  - id: max_mqtt_forwarder
+    alias: "MAX! forward commands to max2mqtt"
+    description: "Publishes the event max_mqtt_send to max/<rf>/<topic> (allowed topics only)."
+    mode: queued
+    max: 50
+    trigger_variables:
+      allowed_topics: ["vacation/set", "config/set"]
+    triggers:
+      - trigger: event
+        event_type: max_mqtt_send
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ (trigger.event.data.rf | default('') | string | upper) is match('^RF:[0-9A-F]{6}$')
+             and trigger.event.data.topic | default('') in allowed_topics
+             and trigger.event.data.data | default('') is mapping }}
+    actions:
+      - action: mqtt.publish
+        data:
+          topic: "max/{{ trigger.event.data.rf | string | upper | replace('RF:', '') }}/{{ trigger.event.data.topic }}"
+          payload: "{{ trigger.event.data.data | to_json }}"
+
+# End time of the running boosts, attribute end {climate: ISO time}; start of the boost + boost duration of the thermostat.
+template:
+  - triggers:
+      - trigger: state
+        entity_id:              # all MAX! thermostats
+          - climate.max_living_room
+          - climate.max_bathroom
+          - climate.max_bedroom
+        attribute: preset_mode
+    sensor:
+      - name: "MAX Boost End"
+        unique_id: max_boost_end
+        default_entity_id: sensor.max_boost_end
+        icon: mdi:rocket-launch
+        state: >-
+          {%- set old = this.attributes.get('end') or {} -%}
+          {{ old.keys() | reject('eq', trigger.entity_id) | list | count + (1 if trigger.to_state is not none and trigger.to_state.attributes.get('preset_mode') == 'boost' else 0) }}
+        attributes:
+          end: >-
+            {%- set e = trigger.entity_id -%}
+            {%- set left = (this.attributes.get('end') or {}).items() | rejectattr(0, 'eq', e) | list -%}
+            {%- if trigger.to_state is not none and trigger.to_state.attributes.get('preset_mode') == 'boost' -%}
+              {%- set duration = state_attr(e, 'boost_duration') | float(0) -%}
+              {%- set left = left + [(e, (now() + timedelta(minutes=duration)).isoformat())] if duration > 0 else left -%}
+              {{ dict(left) }}
+            {%- else -%}
+              {{ dict(left) }}
+            {%- endif -%}

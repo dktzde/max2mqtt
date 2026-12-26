@@ -1,0 +1,49 @@
+# Battery overview for the popup "Batteries": all batteries in one sorted list, the weakest first.
+# MAX! devices report only good or low (binary_sensor …_battery), other devices can report percent.
+
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/10"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    variables:
+      # ══ SETTINGS ══════════════════════════════════════════════════════════
+      green_from: 50            # %, green from here on
+      yellow_from: 20           # %, yellow from here on, below red
+      # group = heading in the popup; kind: low = binary_sensor (on = low), percent = sensor in %, info = percent, never counted as "check"
+      devices:
+        - { group: Thermostats, name: Living room, entity: binary_sensor.max_0a1b2c_battery, kind: low }
+        - { group: Thermostats, name: Bathroom, entity: binary_sensor.max_0a1b2d_battery, kind: low }
+        - { group: Thermostats, name: Bedroom, entity: binary_sensor.max_0a1b2e_battery, kind: low }
+        - { group: Other, name: Window contact bedroom, entity: binary_sensor.max_0a1b2f_battery, kind: low }
+        - { group: Other, name: Outdoor sensor, entity: sensor.outdoor_battery, kind: percent }
+        - { group: Phones, name: Phone, entity: sensor.phone_battery_level, kind: info }
+      # ══════════════════════════════════════════════════════════════════════
+      rows: >-
+        {%- set ns = namespace(l=[]) -%}
+        {%- for d in devices -%}
+          {%- set st = states(d.entity) -%}
+          {%- set p = (st | float | round(0) | int) if is_number(st) else none -%}
+          {%- if d.kind == 'low' -%}
+            {%- set c = {'on': 'red', 'off': 'green'}.get(st, 'grey') -%}
+            {%- set v = {'on': 'low', 'off': 'good'}.get(st, '–') -%}
+          {%- else -%}
+            {%- set c = 'grey' if p is none else '' if d.kind == 'info' else 'green' if p >= green_from else 'yellow' if p >= yellow_from else 'red' -%}
+            {%- set v = '–' if p is none else p ~ ' %' -%}
+          {%- endif -%}
+          {%- set rank = {'red': 1, 'yellow': 2, 'grey': 3}.get(c, 4) -%}
+          {%- set ns.l = ns.l + [{'group': d.group, 'name': d.name, 'color': c, 'value': v, 'sort': '%d-%03d' | format(rank, p if p is not none else 100)}] -%}
+        {%- endfor -%}
+        {{ ns.l | sort(attribute='sort') }}
+    sensor:
+      - name: "Battery Overview"
+        unique_id: battery_overview
+        default_entity_id: sensor.battery_overview
+        icon: mdi:battery-heart-variant
+        unit_of_measurement: "to check"   # the tile shows e.g. "2 to check" (yellow + red)
+        state: "{{ rows | selectattr('color', 'in', ['yellow', 'red']) | list | count }}"
+        attributes:
+          devices: "{{ rows }}"

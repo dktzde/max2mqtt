@@ -1,0 +1,394 @@
+# MAX! thermostats: collect device settings from the popup "Expert" and send them together
+# (button "Write" or by itself some minutes after the last change) instead of sending every change at once.
+# Needs max_thermostats.yaml (command forwarder).
+
+# ══ SETTINGS ════════════════════════════════════════════════════════════════
+script:
+  max_expert_change:
+    variables:
+      wait_min: 7                           # minutes after the last change until it is sent by itself (rounded up to the full minute)
+      ack_s: &ack_s 200                     # seconds to wait for the acknowledgement of one command (max2mqtt gives up after 3 min at the latest)
+      retry_min: &retry_min 15              # if sending is interrupted (restart, scripts reloaded): try again after this many minutes at the earliest
+      duty_room: &duty_room 9               # % duty cycle that must be free below the limit per thermostat (wakeup + both value groups)
+      duty_sensor: &duty_sensor sensor.max_bridge_duty_cycle   # duty cycle sensor of max2mqtt
+      boost_durations: "{{ [0, 5, 10, 15, 20, 25, 30, 60] }}"  # minutes MAX! knows (as a template: Home Assistant drops the 0 from YAML lists in packages)
+      # Field in max2mqtt → suffix of number/select.max_<rf>_… (ONE command per group, it always contains all values of the group)
+      groups: &groups
+        temperatures:
+          comfort_temp: comfort_temperature
+          eco_temp: eco_temperature
+          max_temp: maximum_temperature
+          min_temp: minimum_temperature
+          measurement_offset: measurement_offset
+          window_open_temp: window_open_temperature
+          window_open_duration: window_open_duration
+        valve:
+          boost_duration: boost_duration
+          boost_valve_position: boost_valve_position
+          decalc_day: decalcification_day
+          decalc_hour: decalcification_hour
+          max_valve_setting: max_valve_setting
+          valve_offset: valve_offset
+# Duty cycle limit: input_number.max_expert_duty_limit, select "limit" in the popup. Above it nothing is sent, the changes wait.
+# ════════════════════════════════════════════════════════════════════════════
+
+    # How it works
+    #   Card → script.max_expert_change (rf, field, value): checks range and step, stores the change in sensor.max_expert_pending.
+    #     Value = device value → the change is dropped. Every change restarts the waiting time.
+    #   "Write" or the automation (attribute due reached) → script.max_expert_write: per thermostat and group one config/set with the
+    #     current device values + waiting changes, then wait for the acknowledgement. Confirmed → removed. Not confirmed → stays (red),
+    #     notification, NO further try by itself: "Write" again, "Discard" or the next change.
+    #   Limit: checked before every thermostat (duty cycle + duty_room ≤ limit). No room → the rest waits (attribute waits_duty) and goes on by itself.
+    # The RF address travels as "RF:<rf>": digits only would become a number.
+    alias: "MAX! expert: store change"
+    description: "Stores a device setting from the popup Expert (sent later together with the others)."
+    icon: mdi:playlist-edit
+    mode: queued
+    max: 30
+    fields:
+      rf:
+        description: "RF address of the thermostat, e.g. 0A1B2C"
+        required: true
+        example: "0A1B2C"
+        selector:
+          text:
+      field:
+        description: "Field name in max2mqtt, e.g. boost_duration"
+        required: true
+        example: "boost_duration"
+        selector:
+          text:
+      value:
+        description: "New value (number, decalcification day Sat … Fri)"
+        required: true
+        example: "10"
+        selector:
+          text:
+    sequence:
+      - variables:
+          address: "RF:{{ rf | default('') | string | upper }}"
+          entity: >-
+            {%- set r = address | replace('RF:', '') | lower -%}
+            {%- set e = dict(groups.temperatures, **groups.valve).get(field | default('') | string, '') -%}
+            {{ ('select' if field == 'decalc_day' else 'number') ~ '.max_' ~ r ~ '_' ~ e if e and r is match('^[0-9a-f]{6}$') else 'none_found' }}
+          # The decalcification day stays text, everything else becomes a number (comma allowed)
+          new: >-
+            {%- if field == 'decalc_day' -%}
+              {{ value if value in (state_attr(entity, 'options') or []) else 'invalid' }}
+            {%- else -%}
+              {%- set z = value | string | replace(',', '.') | float(none) -%}
+              {{ 'invalid' if z is none else (z | int if z == z | int else z) }}
+            {%- endif -%}
+      - variables:
+          error: >-
+            {%- if entity == 'none_found' or states[entity] is none -%} unknown setting
+            {%- elif states(entity) in ['unknown', 'unavailable'] -%} device value unknown, change not possible
+            {%- elif new == 'invalid' -%} not a valid value
+            {%- elif field == 'boost_duration' and new not in boost_durations -%} boost duration only {{ boost_durations | join(', ') }} minutes
+            {%- elif field != 'decalc_day' -%}
+              {%- set low = state_attr(entity, 'min') | float(0) -%}
+              {%- set high = state_attr(entity, 'max') | float(0) -%}
+              {%- set s = 0.5 if field == 'measurement_offset' else state_attr(entity, 'step') | float(1) -%}
+              {%- if new < low or new > high -%} allowed are {{ '%g' | format(low) }} to {{ '%g' | format(high) }}
+              {%- elif (new / s - (new / s) | round(0)) | abs > 0.001 -%} only in steps of {{ '%g' | format(s) }}
+              {%- endif -%}
+            {%- endif -%}
+          same: >-
+            {{ states(entity) == new if field == 'decalc_day'
+               else (states(entity) | float(-999) - new | float(-998)) | abs < 0.001 }}
+      - if: "{{ error | string | trim | length > 0 }}"
+        then:
+          - variables:
+              answer:
+                ok: false
+                message: "Not accepted: {{ error | trim }}"
+          - stop: "Change not accepted"
+            response_variable: answer
+      - event: max_expert_store
+        event_data:
+          action: "{{ 'remove' if same | bool(false) else 'set' }}"
+          rf: "{{ address }}"
+          values: "{{ {field: new} }}"
+          # Rounded up to the full minute: the automation looks every full minute, so the displayed time is right
+          due: >-
+            {%- set t = now() + timedelta(minutes=wait_min | int, seconds=59) -%}
+            {{ t.replace(second=0, microsecond=0).isoformat() }}
+      - variables:
+          answer:
+            ok: true
+            message: "{{ 'Unchanged' if same | bool(false) else 'Stored' }}"
+      - stop: "Done"
+        response_variable: answer
+
+  # Send all waiting changes: one command per thermostat and group, one after the other, with acknowledgement.
+  max_expert_write:
+    alias: "MAX! expert: write changes"
+    description: "Sends all waiting settings from the popup Expert to the thermostats."
+    icon: mdi:content-save-move-outline
+    mode: queued
+    max: 2
+    max_exceeded: silent
+    fields:
+      automatic:
+        description: "true = called by the automation (goes on after a duty cycle pause without repeating unconfirmed thermostats)"
+        default: false
+        selector:
+          boolean:
+    variables:
+      groups: *groups            # values from SETTINGS above
+      ack_s: *ack_s
+      retry_min: *retry_min
+      duty_room: *duty_room
+      duty_sensor: *duty_sensor
+    sequence:
+      - delay: "00:00:01"        # let a change just typed reach the sensor
+      - variables:
+          held: "{{ 1 == 0 }}"   # becomes true as soon as a command waits because of the limit
+          resume: "{{ automatic | default(false) | bool(false) and state_attr('sensor.max_expert_pending', 'waits_duty') | bool(false) }}"
+      - variables:
+          jobs: >-
+            {%- set w = state_attr('sensor.max_expert_pending', 'pending') or {} -%}
+            {%- set res = state_attr('sensor.max_expert_pending', 'result') or {} -%}
+            {%- set ns = namespace(l=[]) -%}
+            {%- for r, vals in w.items() if not (resume and res.get(r, {}).get('ok') == false) -%}
+              {%- for g, fields in groups.items() -%}
+                {%- set t = namespace(d={}) -%}{#- first = first group of this thermostat: check the duty cycle before it -#}
+                {%- for f, v in vals.items() if f in fields -%}
+                  {%- set t.d = dict(t.d, **{f: v}) -%}
+                {%- endfor -%}
+                {%- if t.d -%}{%- set ns.l = ns.l + [{'rf': 'RF:' ~ r, 'group': g, 'values': t.d,
+                  'first': (ns.l | selectattr('rf', 'eq', 'RF:' ~ r) | list | length) == 0}] -%}{%- endif -%}
+              {%- endfor -%}
+            {%- endfor -%}
+            {{ ns.l }}
+          retry_at: "{{ (now() + timedelta(minutes=retry_min | int)).replace(second=0, microsecond=0).isoformat() }}"
+      - if: "{{ jobs | length == 0 }}"
+        then:
+          - stop: "No changes"
+      - event: max_expert_store
+        event_data:
+          action: start
+          due: "{{ retry_at }}"
+          resume: "{{ resume }}"
+      - repeat:
+          for_each: "{{ jobs }}"
+          sequence:
+            # Limit, only before the first group of a thermostat: from here on all other commands wait (duty cycle unknown = wait too)
+            - if: >-
+                {{ held or (repeat.item['first'] and states(duty_sensor) | float(100) + duty_room
+                   > states('input_number.max_expert_duty_limit') | float(60)) }}
+              then:
+                - variables:
+                    held: "{{ 1 == 1 }}"
+              else:
+                - variables:
+                    address: "{{ repeat.item['rf'] }}"
+                    group: "{{ repeat.item['group'] }}"
+                    changes: "{{ repeat.item['values'] }}"
+                    climate: >-
+                      {%- set r = repeat.item['rf'] | replace('RF:', '') -%}
+                      {{ states.climate | selectattr('attributes.device_rf_address', 'defined')
+                         | selectattr('attributes.device_rf_address', 'eq', r) | map(attribute='entity_id') | first | default('none_found') }}
+                    # Whole group: current device values, waiting changes on top; one unknown value → text "unknown"
+                    payload: >-
+                      {%- set r = repeat.item['rf'] | replace('RF:', '') | lower -%}
+                      {%- set ns = namespace(d={}, ok=true) -%}
+                      {%- for f, e in groups[repeat.item['group']].items() -%}
+                        {%- if f in repeat.item['values'] -%}{%- set v = repeat.item['values'][f] -%}
+                        {%- elif f == 'decalc_day' -%}{%- set v = states('select.max_' ~ r ~ '_' ~ e) -%}
+                        {%- else -%}
+                          {%- set z = states('number.max_' ~ r ~ '_' ~ e) | float(none) -%}
+                          {%- set v = 'unknown' if z is none else (z | int if z == z | int else z) -%}
+                        {%- endif -%}
+                        {%- if v in ['unknown', 'unavailable'] -%}{%- set ns.ok = false -%}{%- endif -%}
+                        {%- set ns.d = dict(ns.d, **{f: v}) -%}
+                      {%- endfor -%}
+                      {{ ns.d if ns.ok else 'unknown' }}
+                    sent_at: "{{ now().isoformat() }}"
+                - if: "{{ payload is mapping and climate != 'none_found' }}"
+                  then:
+                    - event: max_mqtt_send
+                      event_data:
+                        rf: "{{ address }}"
+                        topic: "config/set"
+                        data: "{{ payload }}"
+                    - wait_template: >-
+                        {%- set s = (state_attr(climate, 'config_status') or {}).get(group, {}) -%}
+                        {{ s.get('state') in ['acknowledged', 'not_acknowledged', 'not_sent']
+                           and as_datetime(s.get('at')) >= as_datetime(sent_at) }}
+                      timeout:
+                        seconds: "{{ ack_s | int }}"
+                      continue_on_timeout: true
+                - variables:
+                    status: >-
+                      {%- set s = (state_attr(climate, 'config_status') or {}).get(group, {}) -%}
+                      {%- if payload is not mapping or climate == 'none_found' -%} unknown
+                      {%- elif s.get('at') and as_datetime(s.get('at')) >= as_datetime(sent_at) -%} {{ s.get('state') }}
+                      {%- else -%} no_answer
+                      {%- endif -%}
+                - event: max_expert_store
+                  event_data:
+                    action: "{{ 'done' if status == 'acknowledged' else 'failed' }}"
+                    rf: "{{ address }}"
+                    values: "{{ changes }}"
+                    time: "{{ now().isoformat() }}"
+                    reason: >-
+                      {{ {'acknowledged': '', 'not_sent': 'not sent (duty cycle?)', 'unknown': 'device values unknown'}
+                         .get(status, 'not confirmed') }}
+      - event: max_expert_store
+        event_data:
+          action: end
+          due: "{{ retry_at }}"
+          waits_duty: "{{ held }}"
+          now: "{{ now().isoformat() }}"
+      - delay: "00:00:01"
+      # Failures as a notification (the popup is usually closed when changes are sent automatically), else remove the old one
+      - variables:
+          failed: >-
+            {%- set e = state_attr('sensor.max_expert_pending', 'result') or {} -%}
+            {%- set ns = namespace(l=[]) -%}
+            {%- for r, x in e.items() if not x.ok -%}
+              {%- set k = states.climate | selectattr('attributes.device_rf_address', 'defined')
+                  | selectattr('attributes.device_rf_address', 'eq', r) | map(attribute='name') | first | default(r) -%}
+              {%- set ns.l = ns.l + [k ~ ': ' ~ x.reason] -%}
+            {%- endfor -%}
+            {{ ns.l | join('; ') }}
+      - if: "{{ failed | string | length > 0 }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: max_expert_failed
+              title: "Thermostat settings not confirmed"
+              message: >-
+                {{ failed }}. The changes are still in the popup "Expert": "Write" again or "Discard".
+        else:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: max_expert_failed
+
+  # Forget the waiting changes (nothing is sent).
+  max_expert_discard:
+    alias: "MAX! expert: discard changes"
+    description: "Forgets all waiting settings from the popup Expert."
+    icon: mdi:undo-variant
+    mode: single
+    sequence:
+      - event: max_expert_store
+        event_data:
+          action: clear
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: max_expert_failed
+
+# Sends by itself when the waiting time after the last change is over (not while already sending).
+# The due time is stored in the sensor and survives a restart.
+automation:
+  - id: max_expert_auto_write
+    alias: "MAX! expert: write after the waiting time"
+    description: "Starts script.max_expert_write as soon as the due time in sensor.max_expert_pending is reached."
+    mode: single
+    max_exceeded: silent
+    trigger_variables:
+      duty_room: *duty_room      # values from SETTINGS above
+      duty_sensor: *duty_sensor
+    triggers:
+      # due, nothing is being sent and there is room for one thermostat below the limit
+      - trigger: template
+        value_template: &ready >-
+          {%- set f = state_attr('sensor.max_expert_pending', 'due') | default('', true) | string -%}
+          {{ is_state('script.max_expert_write', 'off') and f | length > 0 and now() >= as_datetime(f)
+             and states(duty_sensor) | float(100) + duty_room <= states('input_number.max_expert_duty_limit') | float(60) }}
+        for: "00:00:05"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: automation_reloaded
+    conditions:
+      - condition: or            # at the start of Home Assistant the values may still be missing: checked again after the delay
+        conditions:
+          - condition: template
+            value_template: "{{ trigger.platform == 'homeassistant' }}"
+          - condition: template
+            value_template: *ready
+    actions:
+      - if: "{{ trigger.platform == 'homeassistant' }}"
+        then:
+          - delay: "00:03:00"    # let the bridge entities load first
+          - condition: template
+            value_template: *ready
+      - action: script.turn_on
+        target:
+          entity_id: script.max_expert_write
+        data:
+          variables:
+            automatic: true
+
+# Waiting changes, set only through the event max_expert_store (scripts above). State = number of changes, attributes:
+#   pending {rf: {field: value}}, due (time or empty), result {rf: {ok, time, reason}}, waits_duty (true = the rest waits for the duty cycle)
+template:
+  - triggers:
+      - trigger: event
+        event_type: max_expert_store
+    variables:
+      new: >-
+        {%- set d = trigger.event.data -%}
+        {%- set s = 'sensor.max_expert_pending' -%}
+        {%- set old = state_attr(s, 'pending') or {} -%}
+        {%- set rf = d.get('rf', '') | string | replace('RF:', '') -%}
+        {%- set vals = d.get('values') or {} -%}
+        {%- set a = d.action -%}
+        {%- set ns = namespace(w=old, e=state_attr(s, 'result') or {}, f=state_attr(s, 'due') | default('', true) | string,
+                                k=state_attr(s, 'waits_duty') | bool(false)) -%}
+        {%- if a == 'clear' -%}
+          {%- set ns.w = {} -%}{%- set ns.e = {} -%}{%- set ns.k = false -%}
+        {%- elif a == 'set' -%}
+          {%- set ns.w = dict(old, **{rf: dict(old.get(rf, {}), **vals)}) -%}
+          {%- set ns.f = d.due | string -%}{%- set ns.k = false -%}
+        {%- elif a in ['remove', 'done'] -%}
+          {#- remove: drop the field; done: only if the value was not changed again since sending -#}
+          {%- set r = namespace(d={}) -%}
+          {%- for f, v in old.get(rf, {}).items() if not (f in vals and (a == 'remove' or vals[f] == v)) -%}
+            {%- set r.d = dict(r.d, **{f: v}) -%}
+          {%- endfor -%}
+          {%- set o = namespace(d={}) -%}
+          {%- for k, v in old.items() if k != rf -%}{%- set o.d = dict(o.d, **{k: v}) -%}{%- endfor -%}
+          {%- set ns.w = dict(o.d, **{rf: r.d}) if r.d else o.d -%}
+        {%- elif a == 'start' -%}
+          {%- set ns.f = d.due | string -%}{%- set ns.k = false -%}
+          {%- if not d.get('resume') | bool(false) -%}{%- set ns.e = {} -%}{%- endif -%}
+        {%- elif a == 'end' and ns.f == d.due | string -%}
+          {#- the rest waits for the duty cycle → due at once, the automation waits for the limit; else send nothing more by itself -#}
+          {%- set ns.k = d.get('waits_duty') | bool(false) -%}
+          {%- set ns.f = d.now | string if ns.k else '' -%}
+        {%- endif -%}
+        {%- if a == 'failed' or (a == 'done' and ns.e.get(rf, {}).get('ok', true)) -%}
+          {%- set ns.e = dict(ns.e, **{rf: {'ok': a == 'done', 'time': d.time | string, 'reason': d.get('reason') | default('', true) | string}}) -%}
+        {%- elif a == 'remove' and rf not in ns.w -%}
+          {%- set o = namespace(d={}) -%}
+          {%- for k, v in ns.e.items() if k != rf -%}{%- set o.d = dict(o.d, **{k: v}) -%}{%- endfor -%}
+          {%- set ns.e = o.d -%}
+        {%- endif -%}
+        {{ {'w': ns.w, 'e': ns.e, 'f': ns.f if ns.w else '', 'k': (ns.k and ns.w | length > 0)} }}
+    sensor:
+      - name: "MAX Expert Pending"
+        unique_id: max_expert_pending
+        default_entity_id: sensor.max_expert_pending
+        icon: mdi:playlist-edit
+        state: "{{ new.w.values() | map('length') | sum }}"
+        attributes:
+          pending: "{{ new.w }}"
+          due: "{{ new.f }}"
+          result: "{{ new.e }}"
+          waits_duty: "{{ new.k }}"
+          duty_room: *duty_room   # shown by the card
+
+# Limit for writing from the popup "Expert" only (select "limit" there), not for setpoints, boost or vacation.
+input_number:
+  max_expert_duty_limit:
+    name: "MAX! expert duty cycle limit"
+    icon: mdi:radio-tower
+    min: 10
+    max: 90
+    step: 5
+    unit_of_measurement: "%"
+    mode: box
