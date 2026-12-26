@@ -277,7 +277,8 @@ class MaxThermostatsCard extends HTMLElement {
     const now = Date.now();
     const { kind, a, until } = mtState(this._hass, g);
     const p = this._set.get(g.entity);
-    if (p && !p.timer && (a.temperature === p.value || now > p.until)) this._set.delete(g.entity);
+    // During a boost the setpoint also ends the boost: wait for that, too
+    if (p && !p.timer && ((a.temperature === p.value && kind !== "boost") || now > p.until)) this._set.delete(g.entity);
     const m = this._mode.get(g.entity);
     // Confirmed: mode reached AND max2mqtt no longer waits (auto while in auto = back to the programme does not change the mode)
     if (m && ((kind === m.kind && (now > m.since + 4000) && (a.command_status || {}).state !== "pending") || now > m.until)) this._mode.delete(g.entity);
@@ -682,10 +683,10 @@ class MaxThermostatBoostCard extends HTMLElement {
       : sending ? [once.phase === "new" ? `Sending boost ${once.valve} % …` : "Stopping boost …", "yellow"]
       : once && once.phase === "running" ? [`Boost running until ${mtUntil(new Date(once.end * 1000).toISOString())} (${once.valve} %)`, "orange"]
       : kind === "boost" ? ["Normal boost running", "orange"]
-      : error && Date.now() - error.time * 1000 < this._config.error_min * 60000 ? [error.text, "red"]
       : ["No boost", ""];
-    e.state.textContent = state[0];
-    e.state.className = `state ${state[1]}`;
+    const recent = error && !sending && Date.now() - error.time * 1000 < this._config.error_min * 60000;
+    e.state.textContent = state[0] + (recent ? ` · ${error.text}` : "");
+    e.state.className = `state ${recent ? "red" : state[1]}`;
     const w = this._values();
     for (const [id, f] of Object.entries(e.fields)) {
       if (Number(f.field.value) !== w[id]) f.field.value = w[id];
